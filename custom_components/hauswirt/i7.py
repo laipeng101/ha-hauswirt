@@ -161,7 +161,7 @@ PROFILE = Profile(
             _recipe, RECIPE_READY, heating=True, transition=True, button=False
         ),
     },
-    switches=(SwitchSpec("lamp", "lamp_on", "lamp_off"),),
+    switches=(SwitchSpec("lamp", "lamp_on", "lamp_off", track_reversal=True),),
     cycle_states=OVEN_CYCLE,
     has_faults=True,
 )

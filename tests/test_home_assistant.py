@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 from collections import defaultdict
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from copy import deepcopy
 from inspect import isawaitable
 from pathlib import Path
@@ -16,10 +16,11 @@ from aiohttp import ClientConnectionError
 from homeassistant import bootstrap, loader
 from homeassistant.auth import auth_manager_from_config
 from homeassistant.config_entries import ConfigEntries, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry, entity_registry
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.service import async_get_all_descriptions
 from homeassistant.setup import async_setup_component
 from yarl import URL
@@ -185,6 +186,24 @@ def _requests(cloud, method, path):
         if verb == method and url.path == f"/app{path}"
         for request in requests
     ]
+
+
+@contextmanager
+def _observe_states(hass, entity_id):
+    changes = asyncio.Queue()
+
+    @callback
+    def record(event):
+        old = event.data["old_state"]
+        new = event.data["new_state"]
+        if new is not None and (old is None or old.state != new.state):
+            changes.put_nowait(new.state)
+
+    unsubscribe = async_track_state_change_event(hass, [entity_id], record)
+    try:
+        yield changes
+    finally:
+        unsubscribe()
 
 
 async def test_discovers_all_app_models_through_sms(hass, cloud):
@@ -379,7 +398,7 @@ async def test_removed_appliance_can_be_deleted_after_reloading_its_account(
 
 
 async def test_i7_lamp_and_stop_are_explicit_and_ungated(hass, cloud, oven):
-    entry, _, raw = oven
+    _, _, raw = oven
     lamp_entity = _entity(hass, "switch", "oven_lamp")
     cloud.post(f"{BASE_URL}/device/async/oven/light", payload=response(None))
     await hass.services.async_call(
@@ -389,9 +408,10 @@ async def test_i7_lamp_and_stop_are_explicit_and_ungated(hass, cloud, oven):
         "lampSwitch": True
     }
     assert hass.states.get(lamp_entity).state == "off"
-    raw.update({**_oven_state(6), "lampSwitch": 1})
-    await entry.runtime_data.async_refresh()
-    assert hass.states.get(lamp_entity).state == "on"
+    with _observe_states(hass, lamp_entity) as changes:
+        raw.update({**_oven_state(6), "lampSwitch": 1})
+        async with asyncio.timeout(3):
+            assert await changes.get() == "on"
 
     cloud.post(
         f"{BASE_URL}/device/async/oven/stop?isNeedHistory=false",
@@ -406,6 +426,436 @@ async def test_i7_lamp_and_stop_are_explicit_and_ungated(hass, cloud, oven):
     assert _requests(cloud, "POST", "/device/async/oven/stop")[0].kwargs["json"] == {
         "bakeHistoryId": ""
     }
+
+
+@pytest.mark.parametrize(
+    ("commands", "reports", "ambiguous"),
+    [
+        (("on", "off"), ("on", "off"), None),
+        (("off", "on"), ("off", "on"), None),
+        (("on", "off", "off"), ("on", "off"), 1),
+        (("on", "off", "on"), ("on", "off", "on"), None),
+    ],
+)
+async def test_i7_lamp_observes_reports_after_rapid_reversals(
+    hass, cloud, oven, commands, reports, ambiguous
+):
+    entry, _, raw = oven
+    initial = "off" if commands[0] == "on" else "on"
+    if initial == "on":
+        raw["lampSwitch"] = 1
+        await entry.runtime_data.async_refresh()
+    entity_id = _entity(hass, "switch", "oven_lamp")
+    url = f"{BASE_URL}/device/async/oven/light"
+    for index, _ in enumerate(commands):
+        if index == ambiguous:
+            cloud.post(url, exception=TimeoutError)
+        else:
+            cloud.post(url, payload=response(None))
+
+    with _observe_states(hass, entity_id) as changes:
+        for index, command in enumerate(commands):
+            call = hass.services.async_call(
+                "switch", f"turn_{command}", {"entity_id": entity_id}, blocking=True
+            )
+            if index == ambiguous:
+                with pytest.raises(HomeAssistantError) as error:
+                    await call
+                assert error.value.translation_key == "command_unconfirmed"
+            else:
+                await call
+        assert hass.states.get(entity_id).state == initial
+        async with asyncio.timeout(3):
+            for reported in reports:
+                raw["lampSwitch"] = int(reported == "on")
+                assert await changes.get() == reported
+
+    writes = _requests(cloud, "POST", "/device/async/oven/light")
+    assert [call.kwargs["json"]["lampSwitch"] for call in writes] == [
+        command == "on" for command in commands
+    ]
+
+
+async def test_i7_lamp_retries_a_reversal_after_a_late_matching_report(
+    hass, cloud, oven
+):
+    _, _, raw = oven
+    entity_id = _entity(hass, "switch", "oven_lamp")
+    url = f"{BASE_URL}/device/async/oven/light"
+    for result in (None, None, TimeoutError, None):
+        if result is None:
+            cloud.post(url, payload=response(None))
+        else:
+            cloud.post(url, exception=result)
+
+    with _observe_states(hass, entity_id) as changes:
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": entity_id}, blocking=True
+        )
+        await hass.services.async_call(
+            "switch", "turn_off", {"entity_id": entity_id}, blocking=True
+        )
+        with pytest.raises(HomeAssistantError) as error:
+            await hass.services.async_call(
+                "switch", "turn_on", {"entity_id": entity_id}, blocking=True
+            )
+        assert error.value.translation_key == "command_unconfirmed"
+        raw["lampSwitch"] = 1
+        async with asyncio.timeout(3):
+            assert await changes.get() == "on"
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": entity_id}, blocking=True
+        )
+
+    writes = _requests(cloud, "POST", "/device/async/oven/light")
+    assert [call.kwargs["json"]["lampSwitch"] for call in writes] == [
+        True,
+        False,
+        True,
+        True,
+    ]
+
+
+async def test_i7_lamp_coalesced_reversal_allows_a_later_noop(
+    hass, cloud, oven, monkeypatch
+):
+    monkeypatch.setattr("custom_components.hauswirt.coordinator._READBACK_WINDOW", 0.1)
+    entity_id = _entity(hass, "switch", "oven_lamp")
+    cloud.post(
+        f"{BASE_URL}/device/async/oven/light", payload=response(None), repeat=True
+    )
+
+    for action in ("turn_on", "turn_off"):
+        await hass.services.async_call(
+            "switch", action, {"entity_id": entity_id}, blocking=True
+        )
+    await asyncio.sleep(0.15)
+    assert hass.states.get(entity_id).state == "off"
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": entity_id}, blocking=True
+    )
+
+    writes = _requests(cloud, "POST", "/device/async/oven/light")
+    assert [call.kwargs["json"]["lampSwitch"] for call in writes] == [True, False]
+
+
+@pytest.mark.parametrize("light_first", [True, False])
+async def test_i7_pause_is_read_back_when_interleaved_with_lamp(
+    hass, cloud, oven, light_first
+):
+    entry, _, raw = oven
+    raw.update(_oven_state(6))
+    await entry.runtime_data.async_refresh()
+    lamp = _entity(hass, "switch", "oven_lamp")
+    status = _entity(hass, "sensor", "oven_status")
+    pause = _entity(hass, "button", "oven_pause")
+    cloud.post(f"{BASE_URL}/device/async/oven/light", payload=response(None))
+    cloud.post(
+        f"{BASE_URL}/device/async/oven/pause?isNeedHistory=false",
+        payload=response(None),
+    )
+    actions = [("switch", "turn_on", lamp), ("button", "press", pause)]
+    if not light_first:
+        actions.reverse()
+
+    with (
+        _observe_states(hass, lamp) as lamp_changes,
+        _observe_states(hass, status) as status_changes,
+    ):
+        async with asyncio.timeout(3):
+            for domain, action, entity_id in actions:
+                await hass.services.async_call(
+                    domain, action, {"entity_id": entity_id}, blocking=True
+                )
+            raw["lampSwitch"] = 1
+            assert await lamp_changes.get() == "on"
+            assert hass.states.get(status).state == "baking"
+            raw.update(_oven_state(7) | {"lampSwitch": 1})
+            assert await status_changes.get() == "paused"
+
+
+async def test_i7_publishes_a_lamp_report_seen_only_in_command_preflight(
+    hass, cloud, oven, monkeypatch
+):
+    entry, _, raw = oven
+    raw.update(_oven_state(6))
+    await entry.runtime_data.async_refresh()
+    monkeypatch.setattr("custom_components.hauswirt.coordinator._READBACK_DELAYS", (1,))
+    lamp = _entity(hass, "switch", "oven_lamp")
+    pause = _entity(hass, "button", "oven_pause")
+    url = f"{BASE_URL}/device/oven"
+    cloud.clear()
+    cloud.get(url, payload=response(raw))
+    cloud.get(url, payload=response(raw | {"lampSwitch": 1}))
+    cloud.get(url, payload=response(raw), repeat=True)
+    cloud.post(f"{BASE_URL}/device/async/oven/light", payload=response(None))
+    cloud.post(
+        f"{BASE_URL}/device/async/oven/pause?isNeedHistory=false",
+        payload=response(None),
+    )
+
+    with _observe_states(hass, lamp) as changes:
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": lamp}, blocking=True
+        )
+        await hass.services.async_call(
+            "button", "press", {"entity_id": pause}, blocking=True
+        )
+        async with asyncio.timeout(3):
+            assert await changes.get() == "on"
+            assert await changes.get() == "off"
+
+
+async def test_readback_only_fetches_the_command_device(hass, cloud):
+    raw = _oven_state(9)
+    cloud.get(
+        DEVICE_LIST,
+        payload=response([_device(5, "oven", "i7"), _device(7, "bread", "A5")]),
+        repeat=True,
+    )
+    cloud.get(f"{BASE_URL}/device/oven", payload=lambda: response(raw), repeat=True)
+    cloud.get(
+        f"{BASE_URL}/bread/bread", payload=response({"workState": 9}), repeat=True
+    )
+    entry = _entry(await _login(hass))
+    lamp_entity = _entity(hass, "switch", "oven_lamp")
+    initial_other_reads = len(_requests(cloud, "GET", "/bread/bread"))
+
+    cloud.post(f"{BASE_URL}/device/async/oven/light", payload=response(None))
+    with _observe_states(hass, lamp_entity) as changes:
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": lamp_entity}, blocking=True
+        )
+        raw["lampSwitch"] = 1
+        async with asyncio.timeout(3):
+            assert await changes.get() == "on"
+    assert len(_requests(cloud, "GET", "/bread/bread")) == initial_other_reads
+    await entry.runtime_data.async_refresh()
+    assert len(_requests(cloud, "GET", "/bread/bread")) == initial_other_reads + 1
+
+
+async def test_slow_account_poll_cannot_delay_or_overwrite_another_device_readback(
+    hass, cloud
+):
+    raw = _oven_state(9)
+    cloud.get(
+        DEVICE_LIST,
+        payload=response([_device(5, "oven", "i7"), _device(7, "bread", "A5")]),
+        repeat=True,
+    )
+    cloud.get(f"{BASE_URL}/device/oven", payload=lambda: response(raw), repeat=True)
+    cloud.get(f"{BASE_URL}/bread/bread", payload=response({"workState": 9}))
+    entry = _entry(await _login(hass))
+    lamp = _entity(hass, "switch", "oven_lamp")
+    polling = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def delayed_bread():
+        polling.set()
+        await resume.wait()
+        return response({"workState": 9})
+
+    cloud.get(f"{BASE_URL}/bread/bread", payload=delayed_bread)
+    cloud.post(f"{BASE_URL}/device/async/oven/light", payload=response(None))
+    poll = asyncio.create_task(entry.runtime_data.async_refresh())
+    try:
+        with _observe_states(hass, lamp) as changes:
+            async with asyncio.timeout(3):
+                await polling.wait()
+                await hass.services.async_call(
+                    "switch", "turn_on", {"entity_id": lamp}, blocking=True
+                )
+                raw["lampSwitch"] = 1
+                assert await changes.get() == "on"
+    finally:
+        resume.set()
+        await poll
+    assert hass.states.get(lamp).state == "on"
+
+
+@pytest.mark.parametrize("failure", [503, 401])
+async def test_readback_during_failed_account_poll_leaves_entity_unavailable(
+    hass, cloud, oven, monkeypatch, failure
+):
+    entry, _, raw = oven
+    coordinator = entry.runtime_data
+    lamp = _entity(hass, "switch", "oven_lamp")
+    url = f"{BASE_URL}/device/oven"
+    monkeypatch.setattr("custom_components.hauswirt.coordinator._READBACK_DELAYS", (0,))
+    fast_reading = asyncio.Event()
+    resume_readback = asyncio.Event()
+
+    async def delayed_readback():
+        fast_reading.set()
+        await resume_readback.wait()
+        return response(raw | {"lampSwitch": 1})
+
+    first_poll = None
+
+    async def accept():
+        nonlocal first_poll
+        first_poll = asyncio.create_task(coordinator.async_refresh())
+        await asyncio.sleep(0)
+        return response(None)
+
+    cloud.clear()
+    cloud.get(url, payload=response(raw))
+    cloud.get(url, status=503)
+    cloud.get(url, payload=delayed_readback)
+    cloud.get(url, status=failure, repeat=True)
+    cloud.post(f"{BASE_URL}/device/async/oven/light", payload=accept)
+    async with asyncio.timeout(3):
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": lamp}, blocking=True
+        )
+        assert first_poll is not None
+        await first_poll
+        await fast_reading.wait()
+        assert hass.states.get(lamp).state == "unavailable"
+
+        next_poll = asyncio.create_task(coordinator.async_refresh())
+        await asyncio.sleep(0)
+        resume_readback.set()
+        await next_poll
+    assert not coordinator.last_update_success
+    assert hass.states.get(lamp).state == "unavailable"
+
+
+@pytest.mark.parametrize("code", [401, 429])
+async def test_readback_stops_on_auth_failure_or_rate_limit(
+    hass, cloud, oven, monkeypatch, code
+):
+    entry, _, raw = oven
+    entity_id = _entity(hass, "switch", "oven_lamp")
+    monkeypatch.setattr(
+        "custom_components.hauswirt.coordinator._READBACK_DELAYS", (0, 0.01, 0.01)
+    )
+    accepted = False
+    readback = asyncio.Event()
+
+    def accept():
+        nonlocal accepted
+        accepted = True
+        return response(None)
+
+    def details():
+        if accepted:
+            readback.set()
+            return {"code": code}
+        return response(raw)
+
+    cloud.clear()
+    cloud.get(f"{BASE_URL}/device/oven", payload=details, repeat=True)
+    cloud.post(f"{BASE_URL}/device/async/oven/light", payload=accept)
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": entity_id}, blocking=True
+    )
+    async with asyncio.timeout(3):
+        await readback.wait()
+    await asyncio.sleep(0.04)
+    await hass.async_block_till_done()
+    assert len(_requests(cloud, "GET", "/device/oven")) == 2
+    assert hass.states.get(entity_id).state == ("unavailable" if code == 401 else "off")
+    active = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["context"]["source"] for flow in active] == (
+        ["reauth"] if code == 401 else []
+    )
+    if code == 401:
+        await entry.runtime_data.async_refresh()
+        assert len(_requests(cloud, "GET", "/device/oven")) == 2
+
+
+async def test_rate_limit_suppresses_readback_from_another_in_flight_write(
+    hass, cloud, monkeypatch
+):
+    monkeypatch.setattr("custom_components.hauswirt.coordinator._READBACK_DELAYS", (0,))
+    cloud.get(
+        DEVICE_LIST,
+        payload=response([_device(5, "oven", "i7"), _device(5, "spare", "Spare i7")]),
+        repeat=True,
+    )
+    writing = asyncio.Event()
+    resume = asyncio.Event()
+    limited = asyncio.Event()
+
+    async def delayed_write():
+        writing.set()
+        await resume.wait()
+        return response(None)
+
+    def rate_limit():
+        limited.set()
+        return {"code": 429}
+
+    oven_detail = f"{BASE_URL}/device/oven"
+    for _ in range(2):
+        cloud.get(oven_detail, payload=response(_oven_state(9)))
+    cloud.get(oven_detail, payload=rate_limit)
+    cloud.get(f"{BASE_URL}/device/spare", payload=response(_oven_state(9)), repeat=True)
+    cloud.post(f"{BASE_URL}/device/async/oven/light", payload=response(None))
+    spare_command = f"{BASE_URL}/device/async/spare/light"
+    cloud.post(spare_command, payload=delayed_write)
+    await _login(hass)
+    oven_lamp = _entity(hass, "switch", "oven_lamp")
+    spare_lamp = _entity(hass, "switch", "spare_lamp")
+
+    async with asyncio.timeout(3):
+        async with asyncio.TaskGroup() as commands:
+            commands.create_task(
+                hass.services.async_call(
+                    "switch", "turn_on", {"entity_id": spare_lamp}, blocking=True
+                )
+            )
+            await writing.wait()
+            await hass.services.async_call(
+                "switch", "turn_on", {"entity_id": oven_lamp}, blocking=True
+            )
+            await limited.wait()
+            resume.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(_requests(cloud, "GET", "/device/spare")) == 2
+
+    cloud.post(spare_command, payload=response(None))
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": spare_lamp}, blocking=True
+    )
+    writes = _requests(cloud, "POST", "/device/async/spare/light")
+    assert [call.kwargs["json"]["lampSwitch"] for call in writes] == [True, False]
+
+
+async def test_unload_cancels_in_flight_device_readback(hass, cloud, oven):
+    entry, _, raw = oven
+    accepted = False
+    reading = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    def accept():
+        nonlocal accepted
+        accepted = True
+        return response(None)
+
+    async def details():
+        if accepted:
+            reading.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+        return response(raw)
+
+    cloud.clear()
+    cloud.get(f"{BASE_URL}/device/oven", payload=details, repeat=True)
+    cloud.post(f"{BASE_URL}/device/async/oven/light", payload=accept)
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {"entity_id": _entity(hass, "switch", "oven_lamp")},
+        blocking=True,
+    )
+    async with asyncio.timeout(3):
+        await reading.wait()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    assert cancelled.is_set()
 
 
 async def test_completion_event_requires_an_observed_cycle(hass, oven):
@@ -864,6 +1314,34 @@ async def coffee_c6(hass, cloud):
     return _entry(await _login(hass)), raw
 
 
+async def test_c6_off_schedule_readback_survives_power_off(hass, coffee_c6):
+    entry, raw = coffee_c6
+    raw["param"].extend(
+        {"name": f"appointmentPowerOff{field}", "value": value}
+        for field, value in (("Cycle", 0), ("Hour", 20), ("Min", 30))
+    )
+    fields = {row["name"]: row for row in raw["param"]}
+    await entry.runtime_data.async_refresh()
+    power = _entity(hass, "switch", "coffee_coffee_power")
+    schedule = _entity(hass, "switch", "coffee_power_off_schedule_enabled")
+
+    with (
+        _observe_states(hass, power) as power_changes,
+        _observe_states(hass, schedule) as schedule_changes,
+    ):
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": schedule}, blocking=True
+        )
+        await hass.services.async_call(
+            "switch", "turn_off", {"entity_id": power}, blocking=True
+        )
+        fields["powerState"]["value"] = False
+        async with asyncio.timeout(3):
+            assert await power_changes.get() == "off"
+            fields["appointmentPowerOffSwitch"]["value"] = True
+            assert await schedule_changes.get() == "on"
+
+
 async def test_c6_turning_off_an_inactive_schedule_does_not_overwrite_pending_on(
     hass, cloud, coffee_c6
 ):
@@ -1093,6 +1571,62 @@ async def test_expired_session_enters_reauth_without_sending_sms(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
     assert entry.data["token"] == ("new-session-token" if user_id == 12345 else TOKEN)
+
+
+async def test_old_account_poll_cannot_restart_reauth_after_reload(hass, cloud):
+    devices = [_device(5, "oven", "i7"), _device(7, "bread", "A5")]
+    oven_url = f"{BASE_URL}/device/oven"
+    bread_url = f"{BASE_URL}/bread/bread"
+    cloud.get(DEVICE_LIST, payload=response(devices), repeat=True)
+    cloud.get(oven_url, payload=response(_oven_state(9)))
+    cloud.get(bread_url, payload=response({"workState": 9}))
+    entry = _entry(await _login(hass))
+    previous = entry.runtime_data
+    reading_bread = asyncio.Event()
+    resume_bread = asyncio.Event()
+
+    async def delayed_bread():
+        reading_bread.set()
+        await resume_bread.wait()
+        return response({"workState": 9})
+
+    async def expired_oven():
+        await reading_bread.wait()
+        return {"code": 401}
+
+    cloud.get(oven_url, payload=expired_oven)
+    cloud.get(bread_url, payload=delayed_bread)
+    async with asyncio.timeout(4):
+        poll = asyncio.create_task(previous.async_refresh())
+        try:
+            await reading_bread.wait()
+            await hass.async_block_till_done()
+            flows = hass.config_entries.flow
+            [reauth] = flows.async_progress_by_handler(DOMAIN)
+            assert reauth["step_id"] == "reauth_confirm"
+
+            cloud.clear()
+            cloud.get(DEVICE_LIST, payload=response(devices), repeat=True)
+            cloud.get(oven_url, payload=response(_oven_state(9)), repeat=True)
+            cloud.get(bread_url, payload=response({"workState": 9}), repeat=True)
+            cloud.post(f"{BASE_URL}/sys/sendSmsCode", payload=response(None))
+            cloud.post(
+                f"{BASE_URL}/sys/loginBySmsCode",
+                payload=response({"user": {"id": 12345}, "token": "new-session-token"}),
+            )
+            assert (await flows.async_configure(reauth["flow_id"], {}))[
+                "step_id"
+            ] == "code"
+            result = await flows.async_configure(reauth["flow_id"], {"code": CODE})
+            assert result["reason"] == "reauth_successful"
+            await hass.async_block_till_done()
+            assert entry.runtime_data is not previous
+        finally:
+            resume_bread.set()
+            await poll
+        await hass.async_block_till_done()
+    assert not flows.async_progress_by_handler(DOMAIN)
+    assert hass.states.get(_entity(hass, "switch", "oven_lamp")).state == "off"
 
 
 @pytest.fixture

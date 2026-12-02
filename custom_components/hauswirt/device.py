@@ -90,6 +90,7 @@ class SwitchSpec:
     key: str
     on: str
     off: str
+    track_reversal: bool = False
 
 
 @dataclass(frozen=True, slots=True)

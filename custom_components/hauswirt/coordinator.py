@@ -27,6 +27,7 @@ from .device import (
     JsonObject,
     Reading,
     Request,
+    SwitchSpec,
     Value,
     as_id,
     as_int,
@@ -46,6 +47,13 @@ from .i9 import (
 from .profiles import PROFILES
 
 _LOGGER = logging.getLogger(__name__)
+# Read promptly around the expected device report, then back off. Passive
+# polling keeps its own interval and covers reports outside this window.
+_READBACK_DELAYS = (0, 0.25, 0.25, 0.3, 0.33, 0.45, 0.68, 1.0, 1.4)
+_SNAPSHOT_DELAYS = (0, 0.55, 0.75, 1.75)
+_SNAPSHOT_WINDOW = sum(_SNAPSHOT_DELAYS)
+_READBACK_WINDOW = 6.0
+_READBACK_REQUEST_TIMEOUT = 1.5
 type HauswirtConfigEntry = ConfigEntry[HauswirtCoordinator]
 
 
@@ -78,6 +86,19 @@ class _PendingTransition:
         return self
 
 
+@dataclass(frozen=True, slots=True)
+class _SwitchReadback:
+    spec: SwitchSpec
+    target: bool
+    confirm_after: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class _DeviceReadback:
+    task: asyncio.Task[None]
+    snapshot_until: float
+
+
 class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
     """Keep the devices of a single account on the same cloud session."""
 
@@ -96,11 +117,16 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         self.client = client
         self.devices: tuple[Device, ...] = ()
         self.camera_enabled = False
-        self._lock = asyncio.Lock()
+        self._device_locks: dict[str, asyncio.Lock] = {}
+        self._poll_readbacks: dict[str, Reading] | None = None
+        self._auth_failed = False
         # A successful POST can precede device delivery. Keep a second
         # transition from reusing the same starting state.
         self._pending: dict[str, _PendingTransition] = {}
         self._retained_properties: dict[str, Mapping[str, int]] = {}
+        self._unconfirmed_switches: dict[tuple[str, str], _SwitchReadback] = {}
+        self._readback_tasks: dict[str, _DeviceReadback] = {}
+        self._readback_generation = 0
 
     @property
     def heating_allowed(self) -> bool:
@@ -122,13 +148,22 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             raise ConfigEntryAuthFailed from err
         except CloudError as err:
             raise ConfigEntryNotReady("Unable to load Hauswirt devices") from err
+        self._device_locks = {device.id: asyncio.Lock() for device in self.devices}
         self.camera_enabled = self.config_entry.options.get(
             CONF_ENABLE_CAMERA, False
         ) is True and any(device.product_id == 6 for device in self.devices)
 
-    async def _async_read(self, device: Device) -> Reading:
+    async def _async_read(self, device: Device, *, publish: bool) -> Reading:
+        if self._auth_failed:
+            raise AuthenticationExpired
         profile = PROFILES[device.product_id]
-        raw = await self.client.async_read(f"/{profile.endpoint}/{device.id}")
+        try:
+            raw = await self.client.async_read(f"/{profile.endpoint}/{device.id}")
+        except AuthenticationExpired as err:
+            await self._handle_auth_failure(err)
+            raise
+        if self._auth_failed:
+            raise AuthenticationExpired
         reading = profile.read(raw)
         if reading.online and reading.status:
             if (pending := self._pending.get(device.id)) is not None:
@@ -140,14 +175,48 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                 reported_properties_match(device, reading, retained)
             ):
                 self._retained_properties.pop(device.id)
+            for switch in profile.switches:
+                key = (device.id, switch.key)
+                if (
+                    (expected := self._unconfirmed_switches.get(key)) is not None
+                    and reading.values.get(switch.key) is expected.target
+                    and self.hass.loop.time() >= expected.confirm_after
+                ):
+                    self._unconfirmed_switches.pop(key)
+        if publish and self._entry_loaded:
+            self._publish_device_reading(device, reading)
         return reading
 
+    async def _async_poll_device(
+        self, device: Device, readbacks: dict[str, Reading]
+    ) -> Reading:
+        async with self._device_locks[device.id]:
+            try:
+                return await self._async_read(device, publish=False)
+            except RateLimited:
+                self._cancel_readbacks()
+                raise
+            finally:
+                # A regular read that completes later supersedes a fast read,
+                # even if this device is now unavailable.
+                readbacks.pop(device.id, None)
+
     async def _async_update_data(self) -> dict[str, Reading | None]:
-        async with self._lock:
+        in_setup = self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+        readbacks: dict[str, Reading] = {}
+        self._poll_readbacks = readbacks
+        try:
             results = await asyncio.gather(
-                *(self._async_read(device) for device in self.devices),
+                *(
+                    self._async_poll_device(device, readbacks)
+                    for device in self.devices
+                ),
                 return_exceptions=True,
             )
+            if self._auth_failed and not in_setup:
+                # The running entry already handled this expiry. A batch can
+                # finish after reauth reloads the entry with new credentials.
+                raise UpdateFailed("Hauswirt session expired")
             readings: dict[str, Reading | None] = {}
             for device, result in zip(self.devices, results, strict=True):
                 if isinstance(result, AuthenticationExpired):
@@ -162,9 +231,139 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                     raise result
                 else:
                     readings[device.id] = result
+            readings.update(readbacks)
             if readings and not any(readings.values()):
                 raise UpdateFailed("Unable to refresh Hauswirt devices")
             return readings
+        finally:
+            self._poll_readbacks = None
+
+    def _publish_device_reading(self, device: Device, reading: Reading) -> None:
+        """Update one device while keeping the account's polling schedule."""
+        if self._poll_readbacks is not None:
+            self._poll_readbacks[device.id] = reading
+            if not self.last_update_success:
+                # HA already captured the account's failure at the start of
+                # this poll. Let the poll publish any recovery at completion.
+                return
+        previous = self.data if self.last_update_success else {}
+        if previous.get(device.id) != reading:
+            self.data = {**previous, device.id: reading}
+            self.last_update_success = True
+            self.async_update_listeners()
+
+    def _cancel_readbacks(self) -> None:
+        self._readback_generation += 1
+        current = asyncio.current_task()
+        for readback in self._readback_tasks.values():
+            if readback.task is not current:
+                readback.task.cancel()
+        self._readback_tasks.clear()
+
+    async def _handle_auth_failure(self, error: AuthenticationExpired) -> None:
+        if self._auth_failed:
+            return
+        self._auth_failed = True
+        self.update_interval = None
+        self._cancel_readbacks()
+        if self._entry_loaded:
+            await self.async_shutdown()
+            self.async_set_update_error(error)
+            self.config_entry.async_start_reauth(self.hass)
+
+    def _has_unconfirmed_writes(self, device_id: str) -> bool:
+        return (
+            device_id in self._pending
+            or device_id in self._retained_properties
+            or any(key[0] == device_id for key in self._unconfirmed_switches)
+        )
+
+    def _schedule_readback(
+        self,
+        device: Device,
+        switch: _SwitchReadback | None,
+        *,
+        snapshot: bool,
+        generation: int,
+    ) -> None:
+        if not self._entry_loaded or self._auth_failed or self.hass.is_stopping:
+            return
+        now = self.hass.loop.time()
+        if switch is not None and switch.spec.track_reversal:
+            key = (device.id, switch.spec.key)
+            pending = self._unconfirmed_switches.get(key)
+            if pending is not None and (
+                pending.target is not switch.target or pending.confirm_after > now
+            ):
+                # A matching report may belong to an earlier command during
+                # a reversal. Keep observing until the bounded window ends.
+                switch = replace(switch, confirm_after=now + _READBACK_WINDOW)
+            self._unconfirmed_switches[key] = switch
+
+        # Another device can hit a rate limit while this write is in flight.
+        # Keep tracking its outcome without starting another fast read batch.
+        if generation != self._readback_generation:
+            return
+        snapshot_until = now + _SNAPSHOT_WINDOW if snapshot else 0.0
+        if (previous := self._readback_tasks.get(device.id)) is not None:
+            snapshot_until = max(snapshot_until, previous.snapshot_until)
+            previous.task.cancel()
+        task = self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_readback(device, switch, snapshot_until),
+            "hauswirt device readback",
+            eager_start=False,
+        )
+        self._readback_tasks[device.id] = _DeviceReadback(task, snapshot_until)
+
+    async def _async_readback(
+        self, device: Device, switch: _SwitchReadback | None, snapshot_until: float
+    ) -> None:
+        """Read the addressed device until its outcome appears or the window ends."""
+        tracked = switch is not None or self._has_unconfirmed_writes(device.id)
+        delays = _READBACK_DELAYS if tracked else _SNAPSHOT_DELAYS
+        try:
+            async with asyncio.timeout(_READBACK_WINDOW):
+                for delay in delays:
+                    if delay:
+                        await asyncio.sleep(delay)
+                    async with self._device_locks[device.id]:
+                        if not self._entry_loaded:
+                            return
+                        try:
+                            async with asyncio.timeout(_READBACK_REQUEST_TIMEOUT):
+                                reading = await self._async_read(device, publish=True)
+                        except AuthenticationExpired:
+                            return
+                        except RateLimited:
+                            self._cancel_readbacks()
+                            return
+                        except (CloudError, TimeoutError):
+                            continue
+                        if not self._entry_loaded:
+                            return
+                        if (
+                            self.hass.loop.time() < snapshot_until
+                            or not reading.online
+                            or not reading.status
+                        ):
+                            continue
+                        if self._has_unconfirmed_writes(device.id):
+                            continue
+                        if (
+                            switch is not None
+                            and reading.values.get(switch.spec.key) is not switch.target
+                        ):
+                            continue
+                        return
+        except TimeoutError:
+            # The normal account poll will reconcile changes reported later.
+            pass
+        finally:
+            if (
+                readback := self._readback_tasks.get(device.id)
+            ) is not None and readback.task is asyncio.current_task():
+                self._readback_tasks.pop(device.id)
 
     def control_available(
         self, control: Control, reading: Reading | None, data: JsonObject | None = None
@@ -215,16 +414,16 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             )
         attempted = False
         try:
-            async with self._lock:
+            async with self._device_locks[device.id]:
                 if not self._entry_loaded:
                     raise ControlError("entry_unavailable")
-                reading = await self._async_read(device)
+                reading = await self._async_read(device, publish=True)
                 self._validate_control(device, control, reading, data)
                 inputs = await self._async_command_inputs(device, reading, action, data)
                 if inputs is not data:
                     # A cloud program lookup can take time. Recheck the
                     # device and ensure the adapter sees its latest state.
-                    latest = await self._async_read(device)
+                    latest = await self._async_read(device, publish=True)
                     self._validate_control(device, control, latest, data)
                     if (
                         action == "skip_preheat"
@@ -235,18 +434,27 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                     reading = latest
                 pending = self._pending.get(device.id)
                 switching_off = None
+                switch_readback = None
                 for switch in PROFILES[device.product_id].switches:
+                    if action not in (switch.on, switch.off):
+                        continue
+                    target = action == switch.on
                     current = reading.values.get(switch.key)
-                    if action == switch.on and current is True:
+                    unconfirmed = self._unconfirmed_switches.get(
+                        (device.id, switch.key)
+                    )
+                    same_pending = pending is not None and pending.field == switch.key
+                    # A matching report may predate a queued opposite command.
+                    if (
+                        current is target
+                        and unconfirmed is None
+                        and (target or not same_pending)
+                    ):
                         return
-                    if action == switch.off:
-                        same_pending = (
-                            pending is not None and pending.field == switch.key
-                        )
-                        if current is False and not same_pending:
-                            return
-                        if control.transition or same_pending:
-                            switching_off = switch.key
+                    if not target and (control.transition or same_pending):
+                        switching_off = switch.key
+                    switch_readback = _SwitchReadback(switch, target)
+                    break
                 command = control.build(device, reading, inputs)
                 if (
                     action == "preheat_oven"
@@ -285,10 +493,9 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                             reading.values.get(field) if field else None,
                         )
                 attempted = True
-                await self._async_write(device, command, transition)
-        except AuthenticationExpired:
-            if self._entry_loaded:
-                self.config_entry.async_start_reauth(self.hass)
+                await self._async_write(device, command, transition, switch_readback)
+        except AuthenticationExpired as err:
+            await self._handle_auth_failure(err)
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="authentication_expired"
             ) from None
@@ -296,7 +503,9 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key=str(err)
             ) from None
-        except (Rejected, RateLimited):
+        except (Rejected, RateLimited) as err:
+            if isinstance(err, RateLimited):
+                self._cancel_readbacks()
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="cloud_rejected"
             ) from None
@@ -307,12 +516,13 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                 if attempted
                 else "cloud_unavailable",
             ) from None
-        finally:
-            if attempted and self._entry_loaded:
-                await self.async_request_refresh()
 
     async def _async_write(
-        self, device: Device, command: Request, transition: _PendingTransition | None
+        self,
+        device: Device,
+        command: Request,
+        transition: _PendingTransition | None,
+        switch: _SwitchReadback | None,
     ) -> None:
         previous = self._pending.get(device.id)
         retained = self._retained_properties.get(device.id)
@@ -327,6 +537,12 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             self._retained_properties[device.id] = protected
         if transition is not None:
             self._pending[device.id] = transition
+        snapshot = (
+            transition is None
+            and not command.retained_properties
+            and (switch is None or not switch.spec.track_reversal)
+        )
+        generation = self._readback_generation
         try:
             await self.client.async_write(command)
         except (AuthenticationExpired, Rejected, RateLimited):
@@ -342,6 +558,15 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                 else:
                     self._retained_properties[device.id] = retained
             raise
+        except (CloudError, asyncio.CancelledError):
+            self._schedule_readback(
+                device, switch, snapshot=snapshot, generation=generation
+            )
+            raise
+        else:
+            self._schedule_readback(
+                device, switch, snapshot=snapshot, generation=generation
+            )
 
     async def _async_command_inputs(
         self, device: Device, reading: Reading, action: str, data: JsonObject
@@ -378,6 +603,8 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         if not recipe_id:
             raise ControlError("invalid_recipe")
         recipe = await self.client.async_read(f"/recipe/{recipe_id}")
+        if self._auth_failed:
+            raise AuthenticationExpired
         program = await self.client.async_read(
             f"/recipe/{recipe_id}/bakeParam/{device.product_id}"
         )
@@ -399,11 +626,11 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         self, device: Device, source: str, page: int
     ) -> JsonObject:
         """List a device's App recipes or its saved programs on demand."""
-        async with self._lock:
+        async with self._device_locks[device.id]:
             try:
                 return await self._async_list_programs(device, source, page)
-            except AuthenticationExpired:
-                self.config_entry.async_start_reauth(self.hass)
+            except AuthenticationExpired as err:
+                await self._handle_auth_failure(err)
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="authentication_expired"
                 ) from None
@@ -481,7 +708,7 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
 
     async def async_baking_history(self, device: Device, page: int) -> JsonObject:
         """Fetch one page of the oven history without private media sources."""
-        async with self._lock:
+        async with self._device_locks[device.id]:
             try:
                 path, query = baking_history_request(device, page)
                 data = await self.client.async_read(path, query)
@@ -491,8 +718,8 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                     else None
                 )
                 return {"records": read_baking_history(data, reading)}
-            except AuthenticationExpired:
-                self.config_entry.async_start_reauth(self.hass)
+            except AuthenticationExpired as err:
+                await self._handle_auth_failure(err)
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="authentication_expired"
                 ) from None
@@ -515,24 +742,25 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             )
 
         try:
-            async with self._lock:
+            async with self._device_locks[device.id]:
                 if not permitted():
                     return None
-                reading = await self._async_read(device)
+                reading = await self._async_read(device, publish=True)
                 if not permitted():
                     return None
                 path, query = live_stream_request(device, reading)
             # The live endpoint can stall while other operations update the bake.
             source = await self.client.async_read(path, query)
-            async with self._lock:
+            async with self._device_locks[device.id]:
                 if not permitted():
                     return None
-                live_stream_request(device, await self._async_read(device))
+                live_stream_request(
+                    device, await self._async_read(device, publish=True)
+                )
                 if permitted():
                     return read_live_stream(source)
-        except AuthenticationExpired:
-            if self._entry_loaded:
-                self.config_entry.async_start_reauth(self.hass)
+        except AuthenticationExpired as err:
+            await self._handle_auth_failure(err)
         except (CloudError, ControlError):
             pass
         return None
