@@ -492,3 +492,14 @@ get_baking_history:
           max: 10000
           step: 1
           mode: box
+get_coffee_statistics:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    month:
+      selector:
+        text:
+      required: true

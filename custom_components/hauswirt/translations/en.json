@@ -432,6 +432,98 @@
       "oven_camera": {
         "name": "Oven camera"
       }
+    },
+    "number": {
+      "americano_double_espresso_ml": {
+        "name": "Double Americano espresso volume"
+      },
+      "americano_double_water_ml": {
+        "name": "Double Americano water volume"
+      },
+      "americano_single_espresso_ml": {
+        "name": "Single Americano espresso volume"
+      },
+      "americano_single_water_ml": {
+        "name": "Single Americano water volume"
+      },
+      "coffee_temperature": {
+        "name": "Coffee target temperature"
+      },
+      "espresso_double_ml": {
+        "name": "Double espresso volume"
+      },
+      "espresso_single_ml": {
+        "name": "Single espresso volume"
+      },
+      "grind_double_seconds": {
+        "name": "Double grind time"
+      },
+      "grind_single_seconds": {
+        "name": "Single grind time"
+      },
+      "hot_water_ml": {
+        "name": "Hot water volume"
+      },
+      "milk_target_temperature": {
+        "name": "Milk target temperature"
+      },
+      "preinfusion_seconds": {
+        "name": "Preinfusion time"
+      },
+      "preinfusion_wait_seconds": {
+        "name": "Preinfusion wait"
+      },
+      "steam_target_temperature": {
+        "name": "Steam target temperature"
+      }
+    },
+    "select": {
+      "coffee_temperature": {
+        "name": "Coffee target temperature",
+        "state": {
+          "90": "90 °C",
+          "93": "93 °C",
+          "96": "96 °C"
+        }
+      },
+      "coffee_temperature_level": {
+        "name": "Coffee temperature level",
+        "state": {
+          "1": "Level 1",
+          "2": "Level 2",
+          "3": "Level 3",
+          "4": "Level 4"
+        }
+      },
+      "priority_mode": {
+        "name": "Boiler priority",
+        "state": {
+          "coffee": "Coffee",
+          "steam": "Steam"
+        }
+      },
+      "sleep_minutes": {
+        "name": "Auto sleep time",
+        "state": {
+          "0": "Never",
+          "30": "30 minutes",
+          "40": "40 minutes",
+          "50": "50 minutes",
+          "60": "60 minutes",
+          "70": "70 minutes",
+          "80": "80 minutes",
+          "90": "90 minutes",
+          "100": "100 minutes",
+          "110": "110 minutes",
+          "120": "120 minutes",
+          "130": "130 minutes",
+          "140": "140 minutes",
+          "150": "150 minutes",
+          "160": "160 minutes",
+          "170": "170 minutes",
+          "180": "180 minutes"
+        }
+      }
     }
   },
   "services": {
@@ -704,6 +796,16 @@
       "fields": {
         "page": {
           "name": "Page"
+        }
+      }
+    },
+    "get_coffee_statistics": {
+      "name": "Get coffee statistics",
+      "description": "Read C5 or C9 operation counts and the dates used during the specified month.",
+      "fields": {
+        "month": {
+          "name": "Month",
+          "description": "Use YYYY-MM, for example 2026-12."
         }
       }
     }

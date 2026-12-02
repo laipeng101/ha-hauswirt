@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .actions import ACTION_FEATURES
+from .coffee import supports_coffee_statistics
 from .coordinator import HauswirtConfigEntry, HauswirtCoordinator
 from .device import Device, JsonObject, SensorSpec
 from .entity import HauswirtEntity
@@ -61,6 +62,8 @@ class StatusSensor(HauswirtEntity, SensorEntity):
             actions.add("list_programs")
         if device.product_id == 6:
             actions.add("get_baking_history")
+        if supports_coffee_statistics(device):
+            actions.add("get_coffee_statistics")
         self._attr_supported_features = sum(
             ACTION_FEATURES.get(action, 0) for action in actions
         )
@@ -77,6 +80,10 @@ class StatusSensor(HauswirtEntity, SensorEntity):
     async def async_baking_history(self, page: int) -> JsonObject:
         """Return the oven history without camera URLs."""
         return await self.coordinator.async_baking_history(self.device, page)
+
+    async def async_coffee_statistics(self, month: str) -> JsonObject:
+        """Return the coffee machine's counters and monthly activity dates."""
+        return await self.coordinator.async_coffee_statistics(self.device, month)
 
 
 class ReadingSensor(HauswirtEntity, SensorEntity):

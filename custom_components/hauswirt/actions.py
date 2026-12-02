@@ -126,7 +126,9 @@ _ACTIONS = {
 
 ACTION_FEATURES = {
     name: 1 << index
-    for index, name in enumerate((*_ACTIONS, "list_programs", "get_baking_history"))
+    for index, name in enumerate(
+        (*_ACTIONS, "list_programs", "get_baking_history", "get_coffee_statistics")
+    )
 }
 
 
@@ -172,5 +174,15 @@ def async_register_actions(hass: HomeAssistant) -> None:
         func="async_baking_history",
         required_features=(ACTION_FEATURES["get_baking_history"],),
         schema={vol.Optional("page", default=1): _range(1, 10000)},
+        supports_response=SupportsResponse.ONLY,
+    )
+    async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "get_coffee_statistics",
+        entity_domain=Platform.SENSOR,
+        func="async_coffee_statistics",
+        required_features=(ACTION_FEATURES["get_coffee_statistics"],),
+        schema={vol.Required("month"): str},
         supports_response=SupportsResponse.ONLY,
     )

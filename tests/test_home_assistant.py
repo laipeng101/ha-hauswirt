@@ -261,6 +261,9 @@ async def test_discovers_all_app_models_through_sms(hass, cloud):
         assert duration.state == "24"
         assert duration.attributes["unit_of_measurement"] == "min"
     assert _entity(hass, "number", "i7_program_duration") is None
+    assert _entity(hass, "select", "c5_coffee_temperature_level") is not None
+    assert _entity(hass, "number", "c5_hot_water_ml") is not None
+    assert _entity(hass, "number", "c6_preinfusion_wait_seconds") is None
 
     dump = await async_get_config_entry_diagnostics(hass, entry)
     assert len(dump["devices"]) == len(rows)
@@ -1223,6 +1226,7 @@ async def coffee_c9(hass, cloud):
     raw = {
         "workState": 9,
         "steamState": 1,
+        "coffeeCount": 0,
         "coffeeTemp": 95,
         "steamTemp": 125,
         "preSoakingTime": 2,
@@ -1240,6 +1244,156 @@ async def coffee_c9(hass, cloud):
         repeat=True,
     )
     return _entry(await _login(hass)), raw
+
+
+async def test_c5_settings_preserve_an_unconfirmed_edit(hass, cloud):
+    raw = {
+        "workState": 9,
+        "coffeeTemp": 1,
+        "grindTimeSingle": 8,
+        "grindTimeDouble": 10,
+        "amountSingleIta": 30,
+        "amountDoubleIta": 60,
+        "amountSingleAme": 30,
+        "amountSingleAmeWater": 120,
+        "amountDoubleAme": 60,
+        "amountDoubleAmeWater": 240,
+        "preSoakingTime": 2,
+        "amountWater": 200,
+        "milkTemp": 65,
+    }
+    cloud.get(DEVICE_LIST, payload=response([_device(9, "coffee", "C5")]), repeat=True)
+    cloud.get(f"{BASE_URL}/coffee/coffee", payload=lambda: response(raw), repeat=True)
+    cloud.post(
+        f"{BASE_URL}/coffee/coffee/property", payload=response(None), repeat=True
+    )
+    _entry(await _login(hass))
+
+    temperature = _entity(hass, "select", "coffee_coffee_temperature_level")
+    grind = _entity(hass, "number", "coffee_grind_single_seconds")
+    assert hass.states.get(temperature).state == "2"
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": temperature, "option": "4"},
+        blocking=True,
+    )
+    assert hass.states.get(temperature).state == "2"
+    params = {"entity_id": grind, "value": 12}
+    with pytest.raises(ServiceValidationError) as pending:
+        await hass.services.async_call("number", "set_value", params, blocking=True)
+    assert pending.value.translation_key == "transition_pending"
+    raw["coffeeTemp"] = 3
+    await hass.services.async_call("number", "set_value", params, blocking=True)
+    set_temperature, set_grind = [
+        request.kwargs["json"]
+        for request in _requests(cloud, "POST", "/coffee/coffee/property")
+    ]
+    assert set_temperature["coffeeTemp"] == set_grind["coffeeTemp"] == 3
+    assert set_grind["grindTimeSingle"] == 12
+    assert hass.states.get(temperature).state == "4"
+
+
+async def test_coffee_device_settings_use_cloud_readback(hass, cloud, coffee_c9):
+    entry, raw = coffee_c9
+    temperature = _entity(hass, "number", "coffee_coffee_temperature")
+    standby = _entity(hass, "select", "coffee_sleep_minutes")
+    sensor = _entity(hass, "sensor", "coffee_coffee_temperature")
+    assert hass.states.get(temperature).state == "unavailable"
+    assert hass.states.get(standby).state == "unavailable"
+    assert hass.states.get(sensor).state == "95"
+    assert (
+        entity_registry.async_get(hass).async_get(temperature).entity_category
+        == "config"
+    )
+    hass.config_entries.async_update_entry(entry, options={CONF_ALLOW_HEATING: True})
+    await entry.runtime_data.async_refresh()
+    number_state = hass.states.get(temperature)
+    assert float(number_state.state) == 95
+    assert number_state.attributes["min"] == 80
+    assert number_state.attributes["max"] == 105
+    assert number_state.attributes["step"] == 1
+    assert hass.states.get(standby).attributes["options"][:3] == ["0", "30", "40"]
+    cloud.post(
+        f"{BASE_URL}/coffee/coffee/property", payload=response(None), repeat=True
+    )
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": temperature, "value": 100}, blocking=True
+    )
+    [command] = _requests(cloud, "POST", "/coffee/coffee/property")
+    assert command.kwargs["json"]["coffeeTemp"] == 100
+    assert command.kwargs["json"]["sleepTime"] == 30
+    assert float(hass.states.get(temperature).state) == 95
+    with pytest.raises(ServiceValidationError) as blocked:
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": standby, "option": "120"},
+            blocking=True,
+        )
+    assert blocked.value.translation_key == "transition_pending"
+    assert len(_requests(cloud, "POST", "/coffee/coffee/property")) == 1
+    raw["coffeeTemp"] = 100
+    await entry.runtime_data.async_refresh()
+    assert float(hass.states.get(temperature).state) == 100
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": standby, "option": "120"},
+        blocking=True,
+    )
+    assert (
+        _requests(cloud, "POST", "/coffee/coffee/property")[-1].kwargs["json"][
+            "sleepTime"
+        ]
+        == 120
+    )
+    assert hass.states.get(standby).state == "30"
+    raw["sleepTime"] = 120
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get(standby).state == "120"
+
+
+async def test_coffee_statistics_is_an_on_demand_device_action(hass, cloud, coffee_c9):
+    assert hass.states.get(_entity(hass, "sensor", "coffee_coffee_count")).state == "0"
+    cloud.get(
+        f"{BASE_URL}/coffee/coffee/record",
+        payload=response({"steamCount": 0, "grindSingle": 3, "grindDouble": 5}),
+    )
+    cloud.get(
+        f"{BASE_URL}/coffee/coffee/log?month=202612",
+        payload=response(["2026-12-08", "2026-12-02", "2026-11-21"]),
+    )
+    target = {"device_id": _registered_device(hass, "coffee").id}
+    with pytest.raises(ServiceValidationError) as invalid:
+        await hass.services.async_call(
+            DOMAIN,
+            "get_coffee_statistics",
+            {"month": "2026-13"},
+            target=target,
+            blocking=True,
+            return_response=True,
+        )
+    assert invalid.value.translation_key == "invalid_parameters"
+    assert not _requests(cloud, "GET", "/coffee/coffee/record")
+    result = await hass.services.async_call(
+        DOMAIN,
+        "get_coffee_statistics",
+        {"month": "2026-12"},
+        target=target,
+        blocking=True,
+        return_response=True,
+    )
+    assert result[_entity(hass, "sensor", "coffee_status")] == {
+        "month": "2026-12",
+        "counts": {
+            "steam_count": 0,
+            "grind_single_count": 3,
+            "grind_double_count": 5,
+            "grind_count": 8,
+        },
+        "dates": ["2026-12-02", "2026-12-08"],
+    }
 
 
 @pytest.mark.parametrize("off_accepted", [True, False])
@@ -1323,7 +1477,7 @@ async def test_c9_can_cancel_but_cannot_enable_a_schedule_without_opt_in(
 async def coffee_c6(hass, cloud):
     raw = {
         "workState": 9,
-        "sleepTime": 60,
+        "sleepTime": 4,
         "param": [
             {"name": name, "value": value}
             for name, value in {
@@ -1347,6 +1501,28 @@ async def coffee_c6(hass, cloud):
         f"{BASE_URL}/coffee/coffee/property", payload=response(None), repeat=True
     )
     return _entry(await _login(hass)), raw
+
+
+async def test_c6_uses_reported_choices_and_encodes_sleep_index(hass, cloud, coffee_c6):
+    entry, raw = coffee_c6
+    hass.config_entries.async_update_entry(entry, options={CONF_ALLOW_HEATING: True})
+    await entry.runtime_data.async_refresh()
+    standby = _entity(hass, "select", "coffee_sleep_minutes")
+    temperature = _entity(hass, "select", "coffee_coffee_temperature")
+    assert hass.states.get(standby).state == "60"
+    assert hass.states.get(temperature).state == "93"
+    assert hass.states.get(temperature).attributes["options"] == ["90", "93", "96"]
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": standby, "option": "120"},
+        blocking=True,
+    )
+    [command] = _requests(cloud, "POST", "/coffee/coffee/property")
+    assert command.kwargs["json"]["sleepTime"] == 10
+    raw["sleepTime"] = 10
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get(standby).state == "120"
 
 
 async def test_c6_off_schedule_readback_survives_power_off(hass, coffee_c6):
@@ -1375,6 +1551,40 @@ async def test_c6_off_schedule_readback_survives_power_off(hass, coffee_c6):
             assert await power_changes.get() == "off"
             fields["appointmentPowerOffSwitch"]["value"] = True
             assert await schedule_changes.get() == "on"
+
+
+async def test_c6_timer_cancellation_uses_the_reported_boiler_priority(
+    hass, cloud, coffee_c6
+):
+    entry, raw = coffee_c6
+    next(row for row in raw["param"] if row["name"] == "priorityMode")["value"] = 0
+    hass.config_entries.async_update_entry(entry, options={CONF_ALLOW_HEATING: True})
+    await entry.runtime_data.async_refresh()
+    priority = _entity(hass, "select", "coffee_priority_mode")
+    assert hass.states.get(priority).state == "coffee"
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": priority, "option": "steam"},
+        blocking=True,
+    )
+    assert hass.states.get(priority).state == "coffee"
+    hass.config_entries.async_update_entry(entry, options={CONF_ALLOW_HEATING: False})
+    await hass.services.async_call(
+        DOMAIN,
+        "clear_coffee_power_schedule",
+        {"power": "on"},
+        target={"device_id": _registered_device(hass, "coffee").id},
+        blocking=True,
+    )
+    set_priority, cancel = [
+        request.kwargs["json"]
+        for request in _requests(cloud, "POST", "/coffee/coffee/property")
+    ]
+    assert set_priority["priorityMode"] == 1
+    assert cancel["priorityMode"] == 0
+    assert cancel["appointmentPowerOnCycle"] == 5
+    assert cancel["appointmentPowerOnSwitch"] == 0
 
 
 async def test_c6_turning_off_an_inactive_schedule_does_not_overwrite_pending_on(

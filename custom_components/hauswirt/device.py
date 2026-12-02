@@ -63,6 +63,7 @@ class Request:
     method: Literal["POST", "PUT", "DELETE"] = "POST"
     # A later full-property write must not undo these protective settings.
     retained_properties: Mapping[str, int] = field(default_factory=dict)
+    confirmation_properties: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

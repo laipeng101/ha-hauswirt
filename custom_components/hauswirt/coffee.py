@@ -1,7 +1,8 @@
 """Coffee machine profiles for product IDs 9, 11, and 85."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import date
 from functools import partial
 
 from .device import (
@@ -91,12 +92,14 @@ _DAY_MASKS = range(1, 128)
 class _Setting:
     field: str
     kind: SensorKind
-    allowed: Collection[int]
+    allowed: range | tuple[int, ...]
     offset: int = 0
+    writable: bool = True
+    indexed: bool = False
 
 
 _C5_SETTINGS = {
-    "coffee_temperature_level": _Setting("coffeeTemp", "count", range(1, 5), -1),
+    "coffee_temperature_level": _Setting("coffeeTemp", "count", (1, 2, 3, 4), -1),
     "grind_single_seconds": _Setting("grindTimeSingle", "duration", range(1, 31)),
     "grind_double_seconds": _Setting("grindTimeDouble", "duration", range(1, 31)),
     "espresso_single_ml": _Setting("amountSingleIta", "volume", range(15, 41)),
@@ -129,6 +132,11 @@ _C9_SETTINGS = {
 _C6_SETTINGS = {
     **_C9_SETTINGS,
     "coffee_temperature": _Setting("coffeeTemp", "temperature", (90, 93, 96)),
+    "preinfusion_wait_seconds": replace(
+        _C9_SETTINGS["preinfusion_wait_seconds"], writable=False
+    ),
+    # C6 Pro sends the position in the standby-time picker.
+    "sleep_minutes": replace(_C9_SETTINGS["sleep_minutes"], indexed=True),
 }
 _SETTINGS = {_C5: _C5_SETTINGS, _C9: _C9_SETTINGS, _C6_PRO: _C6_SETTINGS}
 _C5_C9_FAULTS = {1: "H01", 2: "H02", 61: "H61", 62: "H62", 16: "U16", 50: "U50"}
@@ -138,6 +146,16 @@ _C6_FAULTS = {
     3: "water_tank_empty",
     4: "steam_boiler_probe",
     5: "communication_error",
+}
+_STATISTICS_COUNTS = {
+    "steam_count": "steamCount",
+    "grind_single_count": "grindSingle",
+    "grind_double_count": "grindDouble",
+    "americano_single_count": "extractSingleAme",
+    "americano_double_count": "extractDoubleAme",
+    "espresso_single_count": "extractSingleIta",
+    "espresso_double_count": "extractDoubleIta",
+    "hot_water_count": "extractWater",
 }
 
 
@@ -197,10 +215,19 @@ def _read_coffee(data: JsonObject, *, model: int) -> Reading:
     values = {}
     for key, setting in _SETTINGS[model].items():
         wire_value = as_int(fields.get(setting.field))
-        if wire_value is not None and wire_value >= 0:
+        if wire_value is None or wire_value < 0:
+            continue
+        if setting.indexed:
+            if wire_value >= len(setting.allowed):
+                continue
+            value = setting.allowed[wire_value]
+        else:
             value = wire_value - setting.offset
-            if not setting.offset or value in setting.allowed:
-                values[key] = value
+        if not setting.offset or value in setting.allowed:
+            values[key] = value
+
+    if model in (_C9, _C6_PRO):
+        values["coffee_count"] = as_int(fields.get("coffeeCount"))
 
     if model in (_C5, _C9):
         grind = as_int(fields.get("grindState"))
@@ -237,7 +264,6 @@ def _read_coffee(data: JsonObject, *, model: int) -> Reading:
         values["priority_mode"] = priority
         values["coffee_power"] = as_bool(fields.get("powerState"))
         values["steam_temperature"] = as_int(fields.get("steamNTCTemp"))
-        values["coffee_count"] = as_int(fields.get("coffeeCount"))
         temperature_phase = {
             "preheating": "heating",
             "preheated": "heating",
@@ -354,17 +380,17 @@ def _set_settings(device: Device, reading: Reading, params: JsonObject) -> Reque
             continue
         spec = settings.get(key)
         number = as_int(raw_value)
-        if (
-            spec is None
-            or (device.product_id == _C6_PRO and key == "preinfusion_wait_seconds")
-            or number not in spec.allowed
-        ):
+        if spec is None or not spec.writable or number not in spec.allowed:
             raise ControlError("invalid_parameters")
-        changes[spec.field] = number + spec.offset
+        changes[spec.field] = (
+            spec.allowed.index(number) if spec.indexed else number + spec.offset
+        )
 
     if not changes:
         raise ControlError("invalid_parameters")
-    return _property_request(device, reading, changes)
+    return replace(
+        _property_request(device, reading, changes), confirmation_properties=changes
+    )
 
 
 def _set_preheat(device: Device, reading: Reading, params: JsonObject) -> Request:
@@ -462,6 +488,86 @@ def _setting_sensors(model: int) -> tuple[SensorSpec, ...]:
     )
 
 
+def coffee_numbers(model: int) -> Iterator[tuple[str, SensorKind, range]]:
+    """Yield writable settings with a regular range of device values."""
+    for key, setting in _SETTINGS.get(model, {}).items():
+        if setting.writable and isinstance(setting.allowed, range):
+            yield key, setting.kind, setting.allowed
+
+
+def coffee_selects(model: int) -> dict[str, tuple[str, ...]]:
+    """Return writable settings that offer a fixed list of choices."""
+    options = {
+        key: tuple(map(str, setting.allowed))
+        for key, setting in _SETTINGS.get(model, {}).items()
+        if setting.writable and isinstance(setting.allowed, tuple)
+    }
+    if model == _C6_PRO:
+        options["priority_mode"] = tuple(_PRIORITY)
+    return options
+
+
+def supports_coffee_statistics(device: Device) -> bool:
+    """Return whether the App has a statistics page for this machine."""
+    return device.product_id in (_C5, _C9)
+
+
+def coffee_statistics_request(
+    device: Device, month: str
+) -> tuple[str, str, dict[str, str]]:
+    """Build the App's GET /record and GET /log?month=YYYYMM for a YYYY-MM month."""
+    if not supports_coffee_statistics(device) or not isinstance(month, str):
+        raise ControlError("invalid_parameters")
+    if len(month) != 7:
+        raise ControlError("invalid_parameters")
+    try:
+        date.fromisoformat(f"{month}-01")
+    except ValueError:
+        raise ControlError("invalid_parameters") from None
+
+    path = f"/coffee/{device.id}"
+    return f"{path}/record", f"{path}/log", {"month": month.replace("-", "")}
+
+
+def read_coffee_statistics(
+    record: JsonObject, log: Sequence[object], month: str
+) -> JsonObject:
+    """Read the App's operation counts and marked dates for a validated month."""
+    counts = {
+        key: value
+        for key, field in _STATISTICS_COUNTS.items()
+        if (value := as_int(record.get(field))) is not None and value >= 0
+    }
+    for total, fields in (
+        ("grind_count", ("grind_single_count", "grind_double_count")),
+        (
+            "extraction_count",
+            (
+                "americano_single_count",
+                "americano_double_count",
+                "espresso_single_count",
+                "espresso_double_count",
+            ),
+        ),
+    ):
+        if all(field in counts for field in fields):
+            counts[total] = sum(counts[field] for field in fields)
+
+    dates = set()
+    prefix = f"{month}-"
+    for value in log:
+        if not isinstance(value, str) or not value.startswith(prefix):
+            continue
+        try:
+            day = date.fromisoformat(value)
+        except ValueError:
+            continue
+        if day.isoformat() == value:
+            dates.add(value)
+
+    return {"month": month, "counts": counts, "dates": sorted(dates)}
+
+
 PROFILES = {
     _C5: Profile(
         "C5",
@@ -487,6 +593,7 @@ PROFILES = {
         partial(_read_coffee, model=_C9),
         sensors=(
             *_setting_sensors(_C9),
+            SensorSpec("coffee_count", "count"),
             SensorSpec("grinder_status", "enum", _GRINDER),
             SensorSpec(
                 "steam_status",

@@ -432,6 +432,98 @@
       "oven_camera": {
         "name": "炉内摄像头"
       }
+    },
+    "number": {
+      "americano_double_espresso_ml": {
+        "name": "双杯美式浓缩量"
+      },
+      "americano_double_water_ml": {
+        "name": "双杯美式水量"
+      },
+      "americano_single_espresso_ml": {
+        "name": "单杯美式浓缩量"
+      },
+      "americano_single_water_ml": {
+        "name": "单杯美式水量"
+      },
+      "coffee_temperature": {
+        "name": "咖啡目标温度"
+      },
+      "espresso_double_ml": {
+        "name": "双杯浓缩量"
+      },
+      "espresso_single_ml": {
+        "name": "单杯浓缩量"
+      },
+      "grind_double_seconds": {
+        "name": "双杯研磨时间"
+      },
+      "grind_single_seconds": {
+        "name": "单杯研磨时间"
+      },
+      "hot_water_ml": {
+        "name": "热水量"
+      },
+      "milk_target_temperature": {
+        "name": "牛奶目标温度"
+      },
+      "preinfusion_seconds": {
+        "name": "预浸泡时间"
+      },
+      "preinfusion_wait_seconds": {
+        "name": "预浸泡等待时间"
+      },
+      "steam_target_temperature": {
+        "name": "蒸汽目标温度"
+      }
+    },
+    "select": {
+      "coffee_temperature": {
+        "name": "咖啡目标温度",
+        "state": {
+          "90": "90 °C",
+          "93": "93 °C",
+          "96": "96 °C"
+        }
+      },
+      "coffee_temperature_level": {
+        "name": "咖啡温度档位",
+        "state": {
+          "1": "一档",
+          "2": "二档",
+          "3": "三档",
+          "4": "四档"
+        }
+      },
+      "priority_mode": {
+        "name": "加热优先级",
+        "state": {
+          "coffee": "咖啡",
+          "steam": "蒸汽"
+        }
+      },
+      "sleep_minutes": {
+        "name": "自动休眠时间",
+        "state": {
+          "0": "从不",
+          "30": "30 分钟",
+          "40": "40 分钟",
+          "50": "50 分钟",
+          "60": "60 分钟",
+          "70": "70 分钟",
+          "80": "80 分钟",
+          "90": "90 分钟",
+          "100": "100 分钟",
+          "110": "110 分钟",
+          "120": "120 分钟",
+          "130": "130 分钟",
+          "140": "140 分钟",
+          "150": "150 分钟",
+          "160": "160 分钟",
+          "170": "170 分钟",
+          "180": "180 分钟"
+        }
+      }
     }
   },
   "services": {
@@ -704,6 +796,16 @@
       "fields": {
         "page": {
           "name": "页码"
+        }
+      }
+    },
+    "get_coffee_statistics": {
+      "name": "查询咖啡统计",
+      "description": "读取 C5 或 C9 的操作累计次数及所选月份的使用日期。",
+      "fields": {
+        "month": {
+          "name": "月份",
+          "description": "使用 YYYY-MM 格式，例如 2026-12。"
         }
       }
     }

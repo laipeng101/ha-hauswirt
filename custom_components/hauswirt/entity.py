@@ -1,11 +1,12 @@
 """Shared Home Assistant device and coordinator information."""
 
+from homeassistant.const import EntityCategory
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, MANUFACTURER
 from .coordinator import HauswirtCoordinator
-from .device import Device, Reading
+from .device import Device, Reading, Value
 from .profiles import PROFILES
 
 
@@ -41,3 +42,34 @@ class HauswirtEntity(CoordinatorEntity[HauswirtCoordinator]):
     def available(self) -> bool:
         """Keep cloud errors distinct from a reported offline device."""
         return self.reading is not None
+
+
+class CoffeeSettingEntity(HauswirtEntity):
+    """An editable coffee parameter backed by a reported device value."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self, coordinator: HauswirtCoordinator, device: Device, key: str
+    ) -> None:
+        super().__init__(coordinator, device, key)
+        self._key = key
+        self._control = self.profile.controls["set_coffee_settings"]
+
+    @property
+    def available(self) -> bool:
+        """Respect the same state and heater guard as the parameter action."""
+        return self.coordinator.control_available(self._control, self.reading)
+
+    @property
+    def reported_value(self) -> Value:
+        """Only expose a value reported by the device."""
+        if (reading := self.reading) and reading.online is True:
+            return reading.values.get(self._key)
+        return None
+
+    async def async_set_setting(self, value: float | str) -> None:
+        """Use the same validated property action as an automation."""
+        await self.coordinator.async_execute(
+            self.device, "set_coffee_settings", {self._key: value}
+        )

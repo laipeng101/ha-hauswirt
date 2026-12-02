@@ -2,7 +2,12 @@
 
 import pytest
 
-from custom_components.hauswirt.coffee import PROFILES
+from custom_components.hauswirt.coffee import (
+    PROFILES,
+    coffee_statistics_request,
+    read_coffee_statistics,
+    supports_coffee_statistics,
+)
 from custom_components.hauswirt.device import ControlError, Device
 
 
@@ -32,6 +37,7 @@ def c5_data():
 def c9_data():
     return {
         "workState": "9",
+        "coffeeCount": 0,
         "steamState": "3",
         "coffeeTemp": 95,
         "steamTemp": 125,
@@ -69,7 +75,7 @@ def c6_data():
     }
     return {
         "workState": 9,
-        "sleepTime": 60,
+        "sleepTime": 4,
         "errCode": 0,
         "coffeeTemp": 90,
         "sence": "家用",
@@ -172,6 +178,16 @@ def test_c9_reported_steam_and_command_polarity(c9_data):
     assert profile.controls["steam_heater_on"].transition_key == "steam_heater_enabled"
 
 
+def test_c9_lists_the_reported_coffee_count(c9_data):
+    profile = PROFILES[11]
+    assert any(
+        spec.key == "coffee_count" and spec.kind == "count" for spec in profile.sensors
+    )
+    assert profile.read(c9_data).values["coffee_count"] == 0
+    c9_data["coffeeCount"] = "18"
+    assert profile.read(c9_data).values["coffee_count"] == 18
+
+
 def test_c9_schedule_uses_app_neutral_steam_flag(c9_data):
     command = _command(
         11, "set_coffee_preheat", c9_data, repeat="once", hour=7, minute=5
@@ -189,6 +205,79 @@ def test_c9_schedule_uses_app_neutral_steam_flag(c9_data):
         _command(11, "set_coffee_preheat", c9_data, repeat="daily", hour=7)
 
 
+@pytest.mark.parametrize("model", (9, 11))
+def test_coffee_statistics_requests_use_the_app_endpoints(model):
+    device = Device("123", model, "Coffee machine", PROFILES[model].name)
+    assert supports_coffee_statistics(device)
+    assert coffee_statistics_request(device, "2024-02") == (
+        "/coffee/123/record",
+        "/coffee/123/log",
+        {"month": "202402"},
+    )
+
+
+@pytest.mark.parametrize(
+    "model, month", [(85, "2024-02"), (9, "2024-13"), (9, "202402")]
+)
+def test_coffee_statistics_rejects_unsupported_models_and_invalid_months(model, month):
+    device = Device("123", model, "Coffee machine", PROFILES[model].name)
+    with pytest.raises(ControlError, match="invalid_parameters"):
+        coffee_statistics_request(device, month)
+
+
+def test_coffee_statistics_include_only_reported_counts_and_marked_dates():
+    result = read_coffee_statistics(
+        {
+            "steamCount": "6",
+            "grindSingle": 2,
+            "grindDouble": 3,
+            "extractSingleAme": 4,
+            "extractDoubleAme": 5,
+            "extractSingleIta": 6,
+            "extractDoubleIta": 7,
+            "extractWater": 0,
+            "deviceId": "123",
+        },
+        [
+            "2024-02-29",
+            "2024-02-30",
+            "2024-03-01",
+            "2024-02-02",
+            "2024-02-02",
+            "2024-02-03T06:30:00",
+            {"date": "2024-02-14", "deviceId": "123"},
+        ],
+        "2024-02",
+    )
+    assert result == {
+        "month": "2024-02",
+        "counts": {
+            "steam_count": 6,
+            "grind_single_count": 2,
+            "grind_double_count": 3,
+            "americano_single_count": 4,
+            "americano_double_count": 5,
+            "espresso_single_count": 6,
+            "espresso_double_count": 7,
+            "hot_water_count": 0,
+            "grind_count": 5,
+            "extraction_count": 22,
+        },
+        "dates": ["2024-02-02", "2024-02-29"],
+    }
+
+
+def test_coffee_statistics_omit_missing_counts_and_incomplete_totals():
+    result = read_coffee_statistics(
+        {"grindSingle": 2, "grindDouble": True, "extractSingleIta": -1}, [], "2024-02"
+    )
+    assert result == {
+        "month": "2024-02",
+        "counts": {"grind_single_count": 2},
+        "dates": [],
+    }
+
+
 def test_c6_snapshot_prefers_nested_params_and_keeps_reported_temperature(c6_data):
     profile = PROFILES[85]
     reading = profile.read(c6_data)
@@ -196,6 +285,7 @@ def test_c6_snapshot_prefers_nested_params_and_keeps_reported_temperature(c6_dat
     assert reading.values["steam_target_temperature"] == 125
     assert reading.values["steam_temperature"] == 119
     assert reading.values["coffee_count"] == 18
+    assert reading.values["sleep_minutes"] == 60
     assert reading.values["coffee_boiler_status"] == "off"
     assert reading.values["steam_boiler_status"] == "ready"
     assert reading.values["power_on_schedule_time"] == "06:30"
@@ -208,11 +298,37 @@ def test_c6_snapshot_prefers_nested_params_and_keeps_reported_temperature(c6_dat
     assert on.body["powerState"] == 1
     assert off.body["powerState"] == 0
     assert off.body["coffeeTemp"] == 93
+    assert off.body["sleepTime"] == 4
     assert off.body["scene"] == "家用"
     assert type(off.body["appointmentPowerOnSwitch"]) is int
     assert profile.controls["coffee_power_on"].heating
     assert profile.controls["coffee_power_on"].transition_key == "coffee_power"
     assert profile.controls["coffee_power_off"].states == {"standby"}
+
+
+@pytest.mark.parametrize(
+    ("model", "fixture_name", "minutes", "wire_value"),
+    [
+        (11, "c9_data", 120, 120),
+        (85, "c6_data", 0, 0),
+        (85, "c6_data", 30, 1),
+        (85, "c6_data", 120, 10),
+        (85, "c6_data", 180, 16),
+    ],
+)
+def test_coffee_standby_time_round_trip_uses_model_encoding(
+    request, model, fixture_name, minutes, wire_value
+):
+    raw = request.getfixturevalue(fixture_name)
+    command = _command(model, "set_coffee_settings", raw, sleep_minutes=minutes)
+    assert command.body["sleepTime"] == wire_value
+    raw["sleepTime"] = wire_value
+    assert PROFILES[model].read(raw).values["sleep_minutes"] == minutes
+
+
+def test_c6_unknown_standby_index_does_not_become_a_minutes_value(c6_data):
+    c6_data["sleepTime"] = 30
+    assert "sleep_minutes" not in PROFILES[85].read(c6_data).values
 
 
 def test_c6_schedule_write_keeps_the_other_timer(c6_data):

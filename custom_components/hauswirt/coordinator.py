@@ -2,7 +2,8 @@
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import Self
 
@@ -18,7 +19,11 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import AuthenticationExpired, CloudClient, CloudError, RateLimited, Rejected
 from .bread import BREAD_MENUS, bread_menu_catalog
-from .coffee import reported_properties_match
+from .coffee import (
+    coffee_statistics_request,
+    read_coffee_statistics,
+    reported_properties_match,
+)
 from .const import (
     CONF_ALLOW_HEATING,
     CONF_CAMERA_RESOLUTION,
@@ -102,6 +107,12 @@ class _SwitchReadback:
 
 
 @dataclass(frozen=True, slots=True)
+class _SettingsReadback:
+    properties: Mapping[str, int]
+    expires_at: float
+
+
+@dataclass(frozen=True, slots=True)
 class _DeviceReadback:
     task: asyncio.Task[None]
     snapshot_until: float
@@ -132,6 +143,7 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         # transition from reusing the same starting state.
         self._pending: dict[str, _PendingTransition] = {}
         self._retained_properties: dict[str, Mapping[str, int]] = {}
+        self._pending_settings: dict[str, _SettingsReadback] = {}
         self._unconfirmed_switches: dict[tuple[str, str], _SwitchReadback] = {}
         self._readback_tasks: dict[str, _DeviceReadback] = {}
         self._readback_generation = 0
@@ -175,14 +187,19 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         reading = profile.read(raw)
         if reading.online and reading.status:
             if (pending := self._pending.get(device.id)) is not None:
-                if (remaining := pending.observe(reading)) is None:
+                if (pending := pending.observe(reading)) is None:
                     self._pending.pop(device.id)
                 else:
-                    self._pending[device.id] = remaining
+                    self._pending[device.id] = pending
             if (retained := self._retained_properties.get(device.id)) and (
                 reported_properties_match(device, reading, retained)
             ):
                 self._retained_properties.pop(device.id)
+            if (settings := self._pending_settings.get(device.id)) is not None and (
+                self.hass.loop.time() >= settings.expires_at
+                or reported_properties_match(device, reading, settings.properties)
+            ):
+                self._pending_settings.pop(device.id)
             for switch in profile.switches:
                 key = (device.id, switch.key)
                 if (
@@ -283,6 +300,7 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         return (
             device_id in self._pending
             or device_id in self._retained_properties
+            or device_id in self._pending_settings
             or any(key[0] == device_id for key in self._unconfirmed_switches)
         )
 
@@ -291,12 +309,19 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         device: Device,
         switch: _SwitchReadback | None,
         *,
+        confirmation_properties: Mapping[str, int],
         snapshot: bool,
         generation: int,
     ) -> None:
         if not self._entry_loaded or self._auth_failed or self.hass.is_stopping:
             return
         now = self.hass.loop.time()
+        # Wait for settings to appear before another full-property write can
+        # use them. Safety commands may still run using the reported settings.
+        if confirmation_properties:
+            self._pending_settings[device.id] = _SettingsReadback(
+                confirmation_properties, now + _READBACK_WINDOW
+            )
         if switch is not None and switch.spec.track_reversal:
             key = (device.id, switch.spec.key)
             pending = self._unconfirmed_switches.get(key)
@@ -403,7 +428,9 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         if not self.control_available(control, reading, data):
             raise ControlError("invalid_state")
         if requires_heating and (
-            device.id in self._pending or device.id in self._retained_properties
+            device.id in self._pending
+            or device.id in self._retained_properties
+            or device.id in self._pending_settings
         ):
             raise ControlError("transition_pending")
 
@@ -464,6 +491,11 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                     switch_readback = _SwitchReadback(switch, target)
                     break
                 command = control.build(device, reading, inputs)
+                if (
+                    command.confirmation_properties
+                    and device.id in self._pending_settings
+                ):
+                    raise ControlError("transition_pending")
                 if (
                     action == "preheat_oven"
                     and reading.status == "preheating"
@@ -548,6 +580,7 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         snapshot = (
             transition is None
             and not command.retained_properties
+            and not command.confirmation_properties
             and (switch is None or not switch.spec.track_reversal)
         )
         generation = self._readback_generation
@@ -568,12 +601,20 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             raise
         except (CloudError, asyncio.CancelledError):
             self._schedule_readback(
-                device, switch, snapshot=snapshot, generation=generation
+                device,
+                switch,
+                confirmation_properties=command.confirmation_properties,
+                snapshot=snapshot,
+                generation=generation,
             )
             raise
         else:
             self._schedule_readback(
-                device, switch, snapshot=snapshot, generation=generation
+                device,
+                switch,
+                confirmation_properties=command.confirmation_properties,
+                snapshot=snapshot,
+                generation=generation,
             )
 
     async def _async_command_inputs(
@@ -630,22 +671,37 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         )
         return [row for row in rows if isinstance(row, dict)]
 
-    async def async_list_programs(
-        self, device: Device, source: str, page: int
-    ) -> JsonObject:
-        """List a device's App recipes or its saved programs on demand."""
+    @asynccontextmanager
+    async def _device_query(self, device: Device) -> AsyncIterator[None]:
         async with self._device_locks[device.id]:
             try:
-                return await self._async_list_programs(device, source, page)
+                if self._auth_failed:
+                    raise AuthenticationExpired
+                if not self._entry_loaded:
+                    raise ControlError("entry_unavailable")
+                yield
             except AuthenticationExpired as err:
                 await self._handle_auth_failure(err)
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="authentication_expired"
                 ) from None
-            except CloudError:
+            except ControlError as err:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key=str(err)
+                ) from None
+            except CloudError as err:
+                if isinstance(err, RateLimited):
+                    self._cancel_readbacks()
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="cloud_unavailable"
                 ) from None
+
+    async def async_list_programs(
+        self, device: Device, source: str, page: int
+    ) -> JsonObject:
+        """List a device's App recipes or its saved programs on demand."""
+        async with self._device_query(device):
+            return await self._async_list_programs(device, source, page)
 
     async def _async_list_programs(
         self, device: Device, source: str, page: int
@@ -705,25 +761,27 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
 
     async def async_baking_history(self, device: Device, page: int) -> JsonObject:
         """Fetch one page of the oven history without private media sources."""
-        async with self._device_locks[device.id]:
-            try:
-                path, query = baking_history_request(device, page)
-                data = await self.client.async_read(path, query)
-                reading = (
-                    self.data.get(device.id)
-                    if self.data and self.last_update_success
-                    else None
-                )
-                return {"records": read_baking_history(data, reading)}
-            except AuthenticationExpired as err:
-                await self._handle_auth_failure(err)
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="authentication_expired"
-                ) from None
-            except CloudError:
-                raise HomeAssistantError(
-                    translation_domain=DOMAIN, translation_key="cloud_unavailable"
-                ) from None
+        async with self._device_query(device):
+            path, query = baking_history_request(device, page)
+            data = await self.client.async_read(path, query)
+            reading = (
+                self.data.get(device.id)
+                if self.data and self.last_update_success
+                else None
+            )
+            return {"records": read_baking_history(data, reading)}
+
+    async def async_coffee_statistics(self, device: Device, month: str) -> JsonObject:
+        """Fetch the counters and the App's monthly activity calendar on demand."""
+        async with self._device_query(device):
+            record_path, log_path, query = coffee_statistics_request(device, month)
+            record = await self.client.async_read(record_path)
+            if self._auth_failed:
+                raise AuthenticationExpired
+            if not self._entry_loaded:
+                raise ControlError("entry_unavailable")
+            log = await self.client.async_read_list(log_path, query)
+            return read_coffee_statistics(record, log, month)
 
     async def async_camera_source(
         self, device: Device, can_open: Callable[[], bool]
