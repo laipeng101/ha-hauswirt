@@ -18,11 +18,16 @@
 
 设备由账号 API 返回的产品 ID 决定。设备绑定、固件升级、云端自定义程序编辑以及 i9 历史视频导出继续在海氏 App 内进行。三款咖啡机的远程研磨、萃取和取热水入口尚无可确认的 App 命令依据。C6 Pro 关机动作支持 App 明确标为关机的待机状态。
 
+<!-- ha-marketplace:exclude-start -->
+
 ## 安装
 
 最低版本为 Home Assistant 2025.12.0。
 
 - **本地开发**。把本项目的 `custom_components/hauswirt` 目录复制到 Home Assistant 配置目录下的 `custom_components/`，再重启 Home Assistant。
+- **GitHub 仓库公开后**。Home Assistant 2026.11 起，在 **设置 → Marketplace → 从链接添加** 中输入仓库地址。按提示连接 GitHub，再从仓库页面选择安装。更早版本使用 **HACS → 自定义仓库 → 集成** 添加仓库，下载后重启。[Marketplace 自定义仓库](https://www.home-assistant.io/integrations/marketplace/#custom-repositories) · [HACS 自定义仓库](https://www.hacs.xyz/docs/faq/custom_repositories/)
+
+<!-- ha-marketplace:exclude-end -->
 
 ## 配置与控制
 
