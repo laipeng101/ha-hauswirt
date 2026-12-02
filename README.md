@@ -73,7 +73,7 @@ uv run --no-sync ruff format --check .
 uv run --no-sync pytest
 ```
 
-测试依赖按 Python 版本选择 HA Core 2025.12.0（Python 3.13）和 2026.11.3（Python 3.14.2 或更高的补丁版本）。Python 3.13 的部分上游依赖在 macOS 上需要从源码编译。
+测试依赖按 Python 版本选择 HA Core 2025.12.0（Python 3.13）和 2026.11.3（Python 3.14.2 或更高的补丁版本）。CI 使用 Linux，Python 3.13 的部分上游依赖在 macOS 上需要从源码编译。
 
 App 使用 HTTPS 状态快照和 MQTT 推送。本集成每 30 秒读取 HTTPS 状态，收到控制响应后请求刷新。云端接收指令与设备实际执行是两个阶段。若 HA 一直显示转换待确认，例如设备始终回报蒸汽锅炉关闭，先在 App 或实机确认状态，再重新加载集成。实际轮询能否及时观察到短暂状态仍需联调。诊断输出只包含产品 ID、状态和故障码。
 
