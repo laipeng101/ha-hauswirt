@@ -17,7 +17,14 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import AuthenticationExpired, CloudClient, CloudError, RateLimited, Rejected
+from .api import (
+    AuthenticationExpired,
+    CloudClient,
+    CloudError,
+    InvalidResponse,
+    RateLimited,
+    Rejected,
+)
 from .bread import (
     BREAD_MENUS,
     bread_menu_catalog,
@@ -534,14 +541,19 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             raise ControlError("entry_unavailable")
         requires_heating = control.requires_heating(data)
         if requires_heating:
-            if not self.device_heating_allowed(device):
-                raise ControlError("heating_disabled")
+            self._check_heating_allowed(device)
             if reading.faults:
                 raise ControlError("active_fault")
         if not self.control_available(device, control, reading, data):
             raise ControlError("invalid_state")
         if requires_heating and device.id in self._pending:
             raise ControlError("transition_pending")
+
+    def _check_heating_allowed(self, device: Device) -> None:
+        if not self.device_heating_allowed(device):
+            raise ControlError(
+                "i7_heating_protected" if device.product_id == 5 else "heating_disabled"
+            )
 
     async def async_execute(
         self, device: Device, action: str, data: JsonObject
@@ -552,12 +564,10 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="unsupported_action"
             )
-        if control.requires_heating(data) and not self.device_heating_allowed(device):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="heating_disabled"
-            )
         attempted = False
         try:
+            if control.requires_heating(data):
+                self._check_heating_allowed(device)
             async with self._device_locks[device.id]:
                 if not self._entry_loaded:
                     raise ControlError("entry_unavailable")
@@ -879,6 +889,8 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                 {"page": str(page), "pageSize": "6"},
             )
             rows = data.get("records")
+            if not isinstance(rows, list):
+                raise InvalidResponse
         elif source == "saved" and device.product_id == 6:
             data = await self.client.async_read(
                 "/multiBake/",

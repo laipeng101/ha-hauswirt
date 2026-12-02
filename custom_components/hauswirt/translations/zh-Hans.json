@@ -48,7 +48,7 @@
           "camera_resolution": "i9 系列直播分辨率"
         },
         "data_description": {
-          "allow_heating": "允许显式启动、继续运行、调整加热参数和设置适用的开机定时。",
+          "allow_heating": "设置远程加热的账号默认值。i7 设备页的加热保护可以单独设置。",
           "enable_camera": "在 i9 烘烤期间打开摄像头时，请求厂商 RTMP 视频源。",
           "camera_resolution": "打开 i9 系列炉内摄像头时请求的分辨率。"
         }
@@ -61,6 +61,9 @@
     },
     "heating_disabled": {
       "message": "请先在海氏集成选项中启用远程加热。"
+    },
+    "i7_heating_protected": {
+      "message": "i7 的加热保护已开启。请在该设备页检查「加热保护」设置。"
     },
     "invalid_state": {
       "message": "设备当前状态不允许此操作。"
@@ -425,9 +428,6 @@
       },
       "steam_heater_enabled": {
         "name": "蒸汽加热"
-      },
-      "heating_protection": {
-        "name": "加热保护"
       }
     },
     "event": {
@@ -572,6 +572,16 @@
           "dehydrate": "果干",
           "air_fry": "空气炸"
         }
+      },
+      "heating_protection": {
+        "name": "加热保护",
+        "state": {
+          "protected": "保护已开启",
+          "allow_heating": "允许加热"
+        }
+      },
+      "oven_duration_minutes": {
+        "name": "设定时长（分钟）"
       },
       "selected_oven_recipe": {
         "name": "选择云端食谱"

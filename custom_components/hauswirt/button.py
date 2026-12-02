@@ -9,6 +9,7 @@ from .const import DOMAIN
 from .coordinator import HauswirtConfigEntry, HauswirtCoordinator
 from .device import Device
 from .entity import HauswirtEntity, I7ControlEntity
+from .oven import oven_recipe_ready
 from .profiles import PROFILES
 
 
@@ -76,9 +77,11 @@ class I7ProgramButton(I7ControlEntity, ButtonEntity):
 
     @property
     def available(self) -> bool:
+        reading = self.reading
         return (
-            self.coordinator.control_available(self.device, self._control, self.reading)
+            self.coordinator.control_available(self.device, self._control, reading)
             and self.settings.parameters(self._action) is not None
+            and (self._action != "start_recipe" or oven_recipe_ready(reading))
         )
 
     async def async_press(self) -> None:
@@ -103,7 +106,6 @@ class I7LoadRecipesButton(I7ControlEntity, ButtonEntity):
         if self.settings.loading_recipes:
             return
         self.settings.loading_recipes = True
-        self.settings.recipe_option = None
         self.coordinator.async_update_listeners()
         try:
             result = await self.coordinator.async_list_programs(

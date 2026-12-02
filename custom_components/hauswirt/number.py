@@ -91,18 +91,18 @@ class I7ProgramNumber(I7ControlEntity, NumberEntity):
         super().__init__(coordinator, device, f"oven_setting_{key}")
         self._key = key
         self._is_duration = key == "duration"
-        if self._is_duration:
-            self._attr_device_class = NumberDeviceClass.DURATION
-            self._attr_native_unit_of_measurement = UnitOfTime.MINUTES
-        else:
-            self._attr_device_class, self._attr_native_unit_of_measurement = _TYPES[
-                "temperature"
-            ]
+        # Keep the App's integer scales. HA converts the displayed range and
+        # value of typed numbers, but keeps the native step in the display unit.
+        self._attr_native_unit_of_measurement = (
+            UnitOfTime.MINUTES if self._is_duration else UnitOfTemperature.CELSIUS
+        )
 
     @property
     def available(self) -> bool:
         program = self.editable_program
-        return program is not None and (self._is_duration or self._key in program.zones)
+        return program is not None and (
+            not program.segmented if self._is_duration else self._key in program.zones
+        )
 
     @property
     def native_min_value(self) -> float:
@@ -119,9 +119,7 @@ class I7ProgramNumber(I7ControlEntity, NumberEntity):
     @property
     def native_step(self) -> float:
         if (program := self.editable_program) is not None:
-            if self._is_duration:
-                return 10 if program.segmented else 1
-            return program.temperature_step
+            return 1 if self._is_duration else program.temperature_step
         return super().native_step
 
     @property
@@ -134,16 +132,10 @@ class I7ProgramNumber(I7ControlEntity, NumberEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="invalid_state"
             )
-        if self._is_duration:
-            number = as_int(value)
-            valid = number is not None and program.duration_valid(number)
-        else:
-            if self.unit_of_measurement != self.native_unit_of_measurement:
-                start, step = program.minimum, program.temperature_step
-                value = start + round((value - start) / step) * step
-            number = as_int(value)
-            valid = number is not None and program.temperature_valid(number)
-        if number is None or not valid:
+        validate = (
+            program.duration_valid if self._is_duration else program.temperature_valid
+        )
+        if (number := as_int(value)) is None or not validate(number):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="invalid_parameters"
             )

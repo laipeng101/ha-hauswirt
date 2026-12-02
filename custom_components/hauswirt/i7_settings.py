@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 
 from .device import JsonObject, Reading
-from .i7 import EXPECTED_ACTIVE_SETTINGS, ActiveSettings, active_settings
+from .i7 import ADJUST_STATES, EXPECTED_ACTIVE_SETTINGS, ActiveSettings, active_settings
 from .oven import Program
 
 
@@ -36,6 +36,9 @@ class I7Settings:
 
     def value(self, key: str) -> int | None:
         if self.active is not None:
+            if key == "duration" and self.active.status in ADJUST_STATES:
+                # Work time is the original total, not the remaining time.
+                return self.active_edits.get(key)
             return self.active_edits.get(key, self.active.values.get(key))
         return self.start_values.get(key)
 
@@ -46,7 +49,7 @@ class I7Settings:
     def parameters(self, action: str) -> JsonObject | None:
         """Return the explicit action fields for the current draft and state."""
         if action == "start_recipe":
-            if self.recipe_option is not None:
+            if not self.loading_recipes and self.recipe_option is not None:
                 return {"recipe_id": self.recipe_options[self.recipe_option]}
             return None
         if action == "start_oven_program":

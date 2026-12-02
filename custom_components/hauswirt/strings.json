@@ -48,7 +48,7 @@
           "camera_resolution": "i9 live resolution"
         },
         "data_description": {
-          "allow_heating": "Enables explicit start, resume, temperature changes and supported schedules.",
+          "allow_heating": "Sets the account default for remote heating. An i7 can override this setting on its device page.",
           "enable_camera": "Requests the vendor's RTMP video source when the i9 camera is opened during baking.",
           "camera_resolution": "Select the resolution requested when opening the i9 oven camera."
         }
@@ -61,6 +61,9 @@
     },
     "heating_disabled": {
       "message": "Enable remote heating in the Hauswirt integration options first."
+    },
+    "i7_heating_protected": {
+      "message": "Heating protection is enabled for this i7. Check Heating protection on its device page."
     },
     "invalid_state": {
       "message": "The appliance has not reported a state that permits this action."
@@ -425,9 +428,6 @@
       },
       "steam_heater_enabled": {
         "name": "Steam heating"
-      },
-      "heating_protection": {
-        "name": "Heating protection"
       }
     },
     "event": {
@@ -572,6 +572,16 @@
           "dehydrate": "Dehydrate",
           "air_fry": "Air fry"
         }
+      },
+      "heating_protection": {
+        "name": "Heating protection",
+        "state": {
+          "protected": "Protection on",
+          "allow_heating": "Allow heating"
+        }
+      },
+      "oven_duration_minutes": {
+        "name": "Set program duration (min)"
       },
       "selected_oven_recipe": {
         "name": "Select cloud recipe"

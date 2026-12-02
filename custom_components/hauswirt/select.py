@@ -1,15 +1,16 @@
 """Discrete settings for Hauswirt appliances."""
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coffee import coffee_selects
 from .const import DOMAIN
 from .coordinator import HauswirtConfigEntry, HauswirtCoordinator
 from .device import Device
-from .entity import CoffeeSettingEntity, I7ControlEntity
+from .entity import CoffeeSettingEntity, HauswirtEntity, I7ControlEntity
 from .i7 import PROGRAMS_BY_KEY
 
 
@@ -29,7 +30,12 @@ async def async_setup_entry(
         entity(coordinator, device)
         for device in coordinator.devices
         if device.id in coordinator.i7_settings
-        for entity in (I7ProgramSelect, I7RecipeSelect)
+        for entity in (
+            I7ProgramSelect,
+            I7DurationSelect,
+            I7RecipeSelect,
+            I7HeatingProtection,
+        )
     )
 
 
@@ -84,6 +90,87 @@ class I7ProgramSelect(I7ControlEntity, SelectEntity):
             )
         self.settings.select_program(program)
         self.coordinator.async_update_listeners()
+
+
+class I7DurationSelect(I7ControlEntity, SelectEntity):
+    """Offer the exact minute values of modes with a segmented time ruler."""
+
+    def __init__(self, coordinator: HauswirtCoordinator, device: Device) -> None:
+        super().__init__(coordinator, device, "oven_duration_minutes")
+
+    @property
+    def available(self) -> bool:
+        program = self.editable_program
+        return program is not None and program.segmented
+
+    @property
+    def options(self) -> list[str]:
+        if (program := self.editable_program) is None or not program.segmented:
+            return []
+        return [
+            str(minutes)
+            for minutes in range(program.minimum_duration, program.maximum_duration + 1)
+            if program.duration_valid(minutes)
+        ]
+
+    @property
+    def current_option(self) -> str | None:
+        minutes = self.settings.value("duration")
+        program = self.editable_program
+        if (
+            minutes is None
+            or program is None
+            or not program.segmented
+            or not program.duration_valid(minutes)
+        ):
+            return None
+        return str(minutes)
+
+    async def async_select_option(self, option: str) -> None:
+        if not self.available or option not in self.options:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="invalid_parameters"
+            )
+        self.settings.set_value("duration", int(option))
+        self.coordinator.async_update_listeners()
+
+
+class I7HeatingProtection(HauswirtEntity, SelectEntity):
+    """Configure this oven without coupling protection to HA's switch services."""
+
+    _PROTECTED = "protected"
+    _ALLOW_HEATING = "allow_heating"
+    _attr_options = [_PROTECTED, _ALLOW_HEATING]
+    _attr_icon = "mdi:shield-lock-outline"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: HauswirtCoordinator, device: Device) -> None:
+        super().__init__(coordinator, device, "heating_protection")
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def current_option(self) -> str:
+        if self.coordinator.device_heating_allowed(self.device):
+            return self._ALLOW_HEATING
+        return self._PROTECTED
+
+    async def async_select_option(self, option: str) -> None:
+        allowed = option == self._ALLOW_HEATING
+        if allowed:
+            # An automation can advance every select to its last option.
+            # Require an authenticated administrator to allow heating.
+            context = self._context
+            user = (
+                await self.hass.auth.async_get_user(context.user_id)
+                if context is not None and context.user_id
+                else None
+            )
+            if user is None or not user.is_admin:
+                raise Unauthorized(context=context, entity_id=self.entity_id)
+        self.coordinator.async_set_i7_heating(self.device, allowed=allowed)
 
 
 class I7RecipeSelect(I7ControlEntity, SelectEntity):

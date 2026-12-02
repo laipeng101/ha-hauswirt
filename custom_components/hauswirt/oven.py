@@ -192,6 +192,11 @@ def active_program(reading: Reading, programs: Mapping[int, Program]) -> Program
     raise ControlError("invalid_state")
 
 
+def oven_recipe_ready(reading: Reading | None) -> bool:
+    """Check the outer device status required by the App's recipe action."""
+    return reading is not None and oven_state(reading.raw.get("status")) in RECIPE_READY
+
+
 def recipe_command(
     device: Device,
     reading: Reading,
@@ -201,10 +206,7 @@ def recipe_command(
     continue_preheat: bool = False,
 ) -> Request:
     """Build the App's one-touch oven recipe from the factory program."""
-    if (
-        not continue_preheat
-        and oven_state(reading.raw.get("status")) not in RECIPE_READY
-    ):
+    if not continue_preheat and not oven_recipe_ready(reading):
         raise ControlError("invalid_state")
     recipe_id = as_id(data.get("recipe_id"))
     recipe = as_object(data.get("recipe"))
