@@ -2,7 +2,7 @@
 
 import pytest
 
-from custom_components.hauswirt.bread import BREAD_MENUS, PROFILES
+from custom_components.hauswirt.bread import BREAD_MENUS, PROFILES, bread_menu_catalog
 from custom_components.hauswirt.device import ControlError, Device, Reading
 
 A5 = Device("device_5", 7, "Bread maker", "A5")
@@ -32,6 +32,7 @@ def test_bread_reading_uses_flat_fields_and_converts_codes() -> None:
     assert reading.values == {
         "program": "低糖吐司",
         "program_id": 727,
+        "custom_program_slot": None,
         "remaining_time": 90,
         "work_time": 180,
         "crust": "light",
@@ -46,6 +47,68 @@ def test_bread_reading_uses_flat_fields_and_converts_codes() -> None:
     assert profile.read({"workState": -1}).faults == ("unknown",)
     assert profile.read({"workState": 9, "errCode": "00"}).faults == ()
     assert profile.read({"workState": 9, "errCode": "invalid"}).faults == ("unknown",)
+
+
+@pytest.mark.parametrize(
+    ("menu", "slot"), [(35, 1), ("44", 10), (34, None), (45, None), (700, None)]
+)
+def test_a7_reads_the_custom_program_slot_from_the_reported_menu(
+    menu: int | str, slot: int | None
+) -> None:
+    profile = PROFILES[A7.product_id]
+    reading = profile.read({"workState": 6, "menu": menu})
+    assert reading.values["custom_program_slot"] == slot
+    assert any(spec.key == "custom_program_slot" for spec in profile.sensors)
+    a5_reading = PROFILES[A5.product_id].read({"workState": 6, "menu": menu})
+    assert "custom_program_slot" not in a5_reading.values
+
+
+def test_bread_catalog_exposes_app_setting_ranges_and_defaults() -> None:
+    a5_menus = {menu["id"]: menu for menu in bread_menu_catalog(A5.product_id)}
+    toast = a5_menus[701]
+    assert toast["duration_minutes"] == 240
+    assert toast["schedulable"] is True
+    assert toast["finish_in_limits_minutes"] == {
+        "minimum": 240,
+        "maximum": 780,
+        "step": 1,
+    }
+    assert toast["adjustable_duration"] is False
+    assert "duration_limits_minutes" not in toast
+    assert toast["crust_options"] == [0, 1, 2]
+    assert toast["ingredient_options"] == [0, 1, 2]
+    assert "default_extension_minutes" not in toast
+    assert "gear_levels" not in a5_menus[723]
+
+    a7_menus = {menu["id"]: menu for menu in bread_menu_catalog(A7.product_id)}
+    kneading = a7_menus[723]
+    assert kneading["gear_levels"] == [1, 2, 3, 4]
+    assert kneading["default_gear_level"] == 1
+    assert kneading["duration_limits_minutes"] == {
+        "minimum": 1,
+        "maximum": 30,
+        "step": 1,
+    }
+    assert kneading["gear_duration_overrides"] == {
+        "4": {
+            "duration_minutes": 10,
+            "duration_limits_minutes": {"minimum": 1, "maximum": 15, "step": 1},
+        }
+    }
+    assert kneading["default_extension_minutes"] == 15
+    assert kneading["extension_limits_minutes"] == {
+        "minimum": 10,
+        "maximum": 30,
+        "step": 1,
+    }
+    assert "finish_in_limits_minutes" not in kneading
+    chocolate = a7_menus[733]
+    assert chocolate["default_ingredients"] == 1
+    assert chocolate["ingredient_options"] == [1]
+    dough = a7_menus[739]
+    assert dough["crust_options"] == dough["ingredient_options"] == []
+    assert "default_crust" not in dough
+    assert "default_ingredients" not in dough
 
 
 def test_a5_schedules_completion_by_relative_minute_count() -> None:

@@ -10,8 +10,8 @@
 | --- | --- | --- |
 | 5 | i7 联网版 | 运行状态、目标温区、设定时长、倒计时、故障、炉灯、5 种手动模式、9 种预设、食谱启动、跳过预热、调整、暂停、继续、停止和完成确认 |
 | 6 | i9 系列 | 运行状态、目标温区、设定时长、倒计时、故障、8 种程序、单独预热、跳过预热、调整、暂停、继续、停止、完成确认、追加烘烤、食谱、启动已保存的多段程序、烘焙历史和可选炉内直播。App 的部分页面也将此产品 ID 显示为 i7 Max |
-| 7 | A5 | 27 种菜单、按菜单设置烤色、投料和预约完成时间、暂停、继续、停止、完成确认和追加烘烤 |
-| 65 | A7 | 35 种菜单，增加适用模式的档位和启动已保存的自定义程序 |
+| 7 | A5 | 运行状态、菜单、烤色、投料、时长、故障，27 种内置菜单，按菜单设置烤色、投料和预约完成时间，支持暂停、继续、停止、完成确认和追加烘烤 |
+| 65 | A7 | 同 A5，提供 35 种内置菜单、适用菜单的档位及已保存的自定义程序槽位回读和启动 |
 | 9 | C5 | 研磨时长、咖啡温度档位、浓缩和美式杯量、预浸泡、热水量和牛奶目标温度 |
 | 11 | C9 | 萃取和蒸汽状态、温度、预浸泡、待机时间、蒸汽锅炉开关和预热定时 |
 | 85 | C6 Pro | 实测蒸汽温度、锅炉状态、咖啡计数、锅炉优先级、咖啡机电源和独立开关机定时 |
@@ -57,8 +57,8 @@ data:
 
 运行 `hauswirt.list_programs` 可获取可用程序和 ID。返回结果按实体组织。在脚本或自动化中调用 `hauswirt.list_programs` 或 `hauswirt.get_baking_history` 时，须填写 `response_variable`。
 
-- `source: built_in` 列出目标烤箱的模式或面包机的菜单。启动烤箱时填入返回的 `program`。启动面包机时将返回的 `id` 填入 `hauswirt.start_bread` 的 `menu`。
-- `source: recipes` 列出 i7 和 i9 系列烤箱的食谱。将返回的 `id` 填入 `hauswirt.start_recipe` 的 `recipe_id`。
+- `hauswirt.list_programs` 的 `source: built_in` 列出目标烤箱的模式或面包机的菜单。面包机目录同时给出每个菜单的时长、预约、烤色、投料、追加时长和适用档位。启动烤箱时填入返回的 `program`。启动面包机时将返回的 `id` 填入 `hauswirt.start_bread` 的 `menu`。
+- `source: recipes` 列出 i7、i9 系列、A5 和 A7 的云端食谱。i7 和 i9 系列可将返回的 `id` 用作 `hauswirt.start_recipe` 的 `recipe_id`。A5 和 A7 支持查询食谱，启动使用内置菜单或 A7 保存的槽位。
 - `source: saved` 列出 i9 系列和 A7 保存的程序。i9 系列将 `id` 填入 `hauswirt.start_multi_program` 的 `multi_bake_id`。A7 将 `slot` 填入 `hauswirt.start_custom_bread` 的 `custom_slot`。
 - `hauswirt.get_baking_history` 支持 i9 系列，可指定页码。
 

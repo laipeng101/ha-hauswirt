@@ -75,7 +75,9 @@ _PAUSABLE = frozenset(
 _RESUMABLE = frozenset({"paused", "manual_dispensing"})
 _CYCLE = _PAUSABLE | _RESUMABLE | {"preheating", "preheated", "keeping_warm"}
 _STOPPABLE = _PAUSABLE | _RESUMABLE | {"keeping_warm", "operation_error"}
-_A7_GEAR_MENUS = frozenset({723, 726, 741})
+_A7_GEARS = range(1, 5)
+_A7_CUSTOM_CODES = range(35, 45)
+_MAX_FINISH_IN = 13 * 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +92,9 @@ class _TimeRange:
             and (value - self.minimum) % self.step == 0
         )
 
+    def as_minutes(self) -> dict[str, int]:
+        return {"minimum": self.minimum, "maximum": self.maximum, "step": self.step}
+
 
 @dataclass(frozen=True, slots=True)
 class _Menu:
@@ -101,6 +106,29 @@ class _Menu:
     adjustable: _TimeRange | None = None
     appointment: bool = False
     extension: _TimeRange = _TimeRange(5, 30)
+    extension_default: int | None = None
+    gears: range = range(0)
+    fourth_gear_timing: tuple[int, _TimeRange] | None = None
+    manual_ingredients_only: bool = False
+
+    @property
+    def finish_in_limits(self) -> _TimeRange | None:
+        return _TimeRange(self.duration, _MAX_FINISH_IN) if self.schedulable else None
+
+    @property
+    def crust_options(self) -> range:
+        return range(3) if 0 <= self.crust < 3 else range(0)
+
+    @property
+    def ingredient_options(self) -> range:
+        if self.manual_ingredients_only:
+            return range(1, 2)
+        return range(3) if self.ingredients >= 0 else range(0)
+
+    def duration_setting(self, gear: int) -> tuple[int, _TimeRange | None]:
+        if gear == 4 and self.fourth_gear_timing is not None:
+            return self.fourth_gear_timing
+        return self.duration, self.adjustable
 
 
 _A5_MENUS = {
@@ -140,6 +168,7 @@ _A5_MENUS = {
         adjustable=_TimeRange(5, 20),
         appointment=True,
         extension=_TimeRange(10, 30),
+        extension_default=15,
     ),
     724: _Menu(
         "发酵一",
@@ -161,6 +190,7 @@ _A5_MENUS = {
         adjustable=_TimeRange(1, 50),
         appointment=True,
         extension=_TimeRange(1, 50),
+        extension_default=40,
     ),
     784: _Menu("冰淇淋", 25),
 }
@@ -181,6 +211,9 @@ _A7_MENUS.update(
             adjustable=_TimeRange(1, 30),
             appointment=True,
             extension=_TimeRange(10, 30),
+            extension_default=15,
+            gears=_A7_GEARS,
+            fourth_gear_timing=(10, _TimeRange(1, 15)),
         ),
         726: _Menu(
             "烘烤",
@@ -188,6 +221,8 @@ _A7_MENUS.update(
             adjustable=_TimeRange(1, 50),
             appointment=True,
             extension=_TimeRange(1, 50),
+            extension_default=25,
+            gears=_A7_GEARS,
         ),
         727: _Menu("低糖吐司", 240, 0, 0, schedulable=True),
         728: _Menu("大理石面包", 240, 0, 0),
@@ -195,7 +230,7 @@ _A7_MENUS.update(
         730: _Menu("法国面包", 260, -1, 0, schedulable=True),
         731: _Menu("布里欧修", 260, 0, 0),
         732: _Menu("北海道吐司", 260, 0),
-        733: _Menu("巧克力面包", 260, -1, 1),
+        733: _Menu("巧克力面包", 260, -1, 1, manual_ingredients_only=True),
         734: _Menu("南瓜面包", 260, 0),
         735: _Menu("红薯面包", 170, -1, 1),
         736: _Menu("香浓面包面团", 60, -1, 1),
@@ -203,7 +238,14 @@ _A7_MENUS.update(
         738: _Menu("8分钟面团", 8),
         739: _Menu("包子面团", 15),
         740: _Menu("月饼饼皮", 8),
-        741: _Menu("发酵", 540, adjustable=_TimeRange(5, 1080, 5), appointment=True),
+        741: _Menu(
+            "发酵",
+            540,
+            adjustable=_TimeRange(5, 1080, 5),
+            appointment=True,
+            extension_default=10,
+            gears=_A7_GEARS,
+        ),
     }
 )
 BREAD_MENUS: Mapping[int, Mapping[int, _Menu]] = {A5: _A5_MENUS, A7: _A7_MENUS}
@@ -213,6 +255,62 @@ MAX_BREAD_PROGRAM_DURATION = max(
     for menu in menus.values()
     if menu.adjustable is not None
 )
+
+
+def bread_menu_catalog(product_id: int) -> list[JsonObject]:
+    """Describe the settings accepted by the App's bread programs."""
+    catalog = []
+    for menu_id, menu in BREAD_MENUS[product_id].items():
+        program: JsonObject = {
+            "id": menu_id,
+            "name": menu.title,
+            "duration_minutes": menu.duration,
+            "schedulable": menu.schedulable,
+            "adjustable_duration": menu.adjustable is not None,
+            "crust_options": list(menu.crust_options),
+            "ingredient_options": list(menu.ingredient_options),
+            "extension_limits_minutes": menu.extension.as_minutes(),
+        }
+        if menu.crust_options:
+            program["default_crust"] = menu.crust
+        if menu.ingredient_options:
+            program["default_ingredients"] = menu.ingredients
+        if menu.extension_default is not None:
+            program["default_extension_minutes"] = menu.extension_default
+        if menu.adjustable is not None:
+            program["duration_limits_minutes"] = menu.adjustable.as_minutes()
+        if finish_in_limits := menu.finish_in_limits:
+            program["finish_in_limits_minutes"] = finish_in_limits.as_minutes()
+        if menu.gears:
+            program["gear_levels"] = list(menu.gears)
+            program["default_gear_level"] = menu.gears.start
+        if menu.fourth_gear_timing is not None:
+            duration, limits = menu.fourth_gear_timing
+            program["gear_duration_overrides"] = {
+                "4": {
+                    "duration_minutes": duration,
+                    "duration_limits_minutes": limits.as_minutes(),
+                }
+            }
+        catalog.append(program)
+    return catalog
+
+
+def custom_bread_slot(code: object) -> int | None:
+    """Convert an A7 menu code to its one-based saved slot."""
+    number = as_int(code)
+    if number is not None and number in _A7_CUSTOM_CODES:
+        return number - _A7_CUSTOM_CODES.start + 1
+    return None
+
+
+def is_custom_bread_program(device: Device, row: JsonObject) -> bool:
+    """Check a saved A7 record before listing it or issuing a command."""
+    return (
+        as_id(row.get("id")) is not None
+        and custom_bread_slot(row.get("code")) is not None
+        and ("deviceId" not in row or as_id(row["deviceId"]) == device.id)
+    )
 
 
 def _nonnegative(value: object) -> int | None:
@@ -231,21 +329,24 @@ def _read(product_id: int, data: JsonObject) -> Reading:
 
     menu_id = _nonnegative(data.get("menu"))
     menu = BREAD_MENUS[product_id].get(menu_id)
+    values = {
+        "program": menu.title if menu else None,
+        "program_id": menu_id,
+        "remaining_time": _nonnegative(data.get("remainingTime")),
+        "work_time": _nonnegative(data.get("workTime")),
+        "crust": _CRUST.get(as_int(data.get("colorSetting"))),
+        "ingredients": _INGREDIENTS.get(as_int(data.get("ingredientSetting"))),
+        "extensions_remaining": _nonnegative(data.get("moreNum")),
+        "yeast_dispensing": as_bool(data.get("yeastInput")),
+        "ingredient_dispensing": as_bool(data.get("sprinkling")),
+        "manual_operation": as_bool(data.get("operating")),
+    }
+    if product_id == A7:
+        values["custom_program_slot"] = custom_bread_slot(menu_id)
     return Reading(
         status=state,
         online=state != "offline" if state is not None else None,
-        values={
-            "program": menu.title if menu else None,
-            "program_id": menu_id,
-            "remaining_time": _nonnegative(data.get("remainingTime")),
-            "work_time": _nonnegative(data.get("workTime")),
-            "crust": _CRUST.get(as_int(data.get("colorSetting"))),
-            "ingredients": _INGREDIENTS.get(as_int(data.get("ingredientSetting"))),
-            "extensions_remaining": _nonnegative(data.get("moreNum")),
-            "yeast_dispensing": as_bool(data.get("yeastInput")),
-            "ingredient_dispensing": as_bool(data.get("sprinkling")),
-            "manual_operation": as_bool(data.get("operating")),
-        },
+        values=values,
         faults=faults,
         raw=data,
     )
@@ -291,38 +392,34 @@ def _start(device: Device, _reading: Reading, data: JsonObject) -> Request:
     if menu is None:
         raise ControlError("invalid_parameters")
 
-    has_gear = device.product_id == A7 and menu_id in _A7_GEAR_MENUS
-    gear = _option(data, "gear_level", 1, range(1, 5) if has_gear else range(0))
-    knead_gear_four = device.product_id == A7 and menu_id == 723 and gear == 4
-    duration = as_int(data.get("duration", 10 if knead_gear_four else menu.duration))
-    if duration is None:
-        raise ControlError("invalid_parameters")
+    gear = _option(data, "gear_level", 1, menu.gears)
+    duration, duration_limits = menu.duration_setting(gear)
     if "duration" in data:
-        limits = _TimeRange(1, 15) if knead_gear_four else menu.adjustable
-        if limits is None or not limits.includes(duration):
+        duration = as_int(data["duration"])
+        if (
+            duration is None
+            or duration_limits is None
+            or not duration_limits.includes(duration)
+        ):
             raise ControlError("invalid_parameters")
 
     appointment = menu.appointment
     if "finish_in" in data:
         finish_in = as_int(data["finish_in"])
+        finish_in_limits = menu.finish_in_limits
         if (
-            not menu.schedulable
+            finish_in is None
+            or finish_in_limits is None
+            or not finish_in_limits.includes(finish_in)
             or "duration" in data
-            or finish_in is None
-            or not menu.duration <= finish_in <= 13 * 60
         ):
             raise ControlError("invalid_parameters")
         appointment = True
         duration = finish_in
 
-    crust = _option(
-        data, "crust", menu.crust, range(3) if 0 <= menu.crust < 3 else range(0)
-    )
-    ingredient_options = range(3) if menu.ingredients >= 0 else range(0)
-    if device.product_id == A7 and menu_id == 733:
-        ingredient_options = range(1, 2)
+    crust = _option(data, "crust", menu.crust, menu.crust_options)
     ingredients = _option(
-        data, "ingredients", max(0, menu.ingredients), ingredient_options
+        data, "ingredients", max(0, menu.ingredients), menu.ingredient_options
     )
     payload = _payload(
         1,
@@ -363,8 +460,7 @@ def _start_custom(device: Device, _reading: Reading, data: JsonObject) -> Reques
         record_id is None
         or as_id(custom.get("id")) != record_id
         or code is None
-        or not 35 <= code <= 44
-        or ("deviceId" in custom and as_id(custom["deviceId"]) != device.id)
+        or not is_custom_bread_program(device, custom)
     ):
         raise ControlError("invalid_parameters")
     return _property(
@@ -426,7 +522,7 @@ PROFILES = {
         "bread",
         tuple(_STATE.values()),
         partial(_read, A7),
-        sensors=_SENSORS,
+        sensors=(*_SENSORS, SensorSpec("custom_program_slot", "count")),
         controls=_A7_CONTROLS,
         cycle_states=_CYCLE,
         has_faults=True,

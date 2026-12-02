@@ -17,7 +17,7 @@ from homeassistant.exceptions import (
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import AuthenticationExpired, CloudClient, CloudError, RateLimited, Rejected
-from .bread import BREAD_MENUS
+from .bread import BREAD_MENUS, bread_menu_catalog
 from .coffee import reported_properties_match
 from .const import (
     CONF_ALLOW_HEATING,
@@ -651,18 +651,7 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         self, device: Device, source: str, page: int
     ) -> JsonObject:
         if source == "built_in" and device.product_id in BREAD_MENUS:
-            return {
-                "programs": [
-                    {
-                        "id": menu_id,
-                        "name": menu.title,
-                        "duration_minutes": menu.duration,
-                        "schedulable": menu.schedulable,
-                        "adjustable_duration": menu.adjustable is not None,
-                    }
-                    for menu_id, menu in BREAD_MENUS[device.product_id].items()
-                ]
-            }
+            return {"programs": bread_menu_catalog(device.product_id)}
         if source == "built_in" and device.product_id in (5, 6):
             programs = I7_PROGRAMS if device.product_id == 5 else I9_PROGRAMS
             return {
@@ -679,7 +668,7 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                     for program in programs
                 ]
             }
-        if source == "recipes" and device.product_id in (5, 6):
+        if source == "recipes" and device.product_id in {5, 6, *BREAD_MENUS}:
             data = await self.client.async_read(
                 f"/recipe/product/{device.product_id}",
                 {"page": str(page), "pageSize": "6"},

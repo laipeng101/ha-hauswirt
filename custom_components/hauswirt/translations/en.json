@@ -142,6 +142,9 @@
           "none": "None"
         }
       },
+      "custom_program_slot": {
+        "name": "Custom program slot"
+      },
       "espresso_double_ml": {
         "name": "Double espresso volume"
       },

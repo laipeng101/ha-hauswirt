@@ -142,6 +142,9 @@
           "none": "无"
         }
       },
+      "custom_program_slot": {
+        "name": "自定义程序槽位"
+      },
       "espresso_double_ml": {
         "name": "双杯浓缩量"
       },

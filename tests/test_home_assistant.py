@@ -1017,6 +1017,32 @@ async def test_custom_bread_slot_is_resolved_for_the_target(hass, cloud):
     assert call.kwargs["json"]["wordCmd"] == 1
 
 
+@pytest.mark.parametrize("product", (7, 65))
+async def test_bread_cloud_recipes_use_the_bound_product(hass, cloud, product):
+    cloud.get(
+        DEVICE_LIST, payload=response([_device(product, "bread", "Bread")]), repeat=True
+    )
+    cloud.get(
+        f"{BASE_URL}/bread/bread", payload=response({"workState": 9}), repeat=True
+    )
+    _entry(await _login(hass))
+    cloud.get(
+        f"{BASE_URL}/recipe/product/{product}?page=2&pageSize=6",
+        payload=response({"records": [{"id": 42, "title": "面包"}]}),
+    )
+    result = await hass.services.async_call(
+        DOMAIN,
+        "list_programs",
+        {"source": "recipes", "page": 2},
+        target={"device_id": _registered_device(hass, "bread").id},
+        blocking=True,
+        return_response=True,
+    )
+    assert result[_entity(hass, "sensor", "bread_status")] == {
+        "programs": [{"id": "42", "name": "面包"}]
+    }
+
+
 async def test_a7_accepts_the_full_fermentation_duration(hass, cloud):
     cloud.get(DEVICE_LIST, payload=response([_device(65, "bread", "A7")]), repeat=True)
     cloud.get(
