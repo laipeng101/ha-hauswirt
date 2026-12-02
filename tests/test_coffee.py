@@ -386,12 +386,11 @@ def test_c6_cannot_enable_unscheduled_timer_or_send_partial_active_timer(c6_data
 def test_c6_existing_power_on_timer_requires_heating_permission(c6_data):
     enable = PROFILES[85].controls["power_on_schedule_enable"]
     assert enable.heating
-    assert enable.transition
-    assert enable.transition_key == "power_on_schedule_enabled"
     for field in c6_data["param"]:
         if field["name"] == "appointmentPowerOnSwitch":
             field["value"] = False
     command = _command(85, "power_on_schedule_enable", c6_data)
+    assert command.confirmation_group == "appointmentPowerOnSwitch"
     assert command.body["appointmentPowerOnSwitch"] == 1
     assert command.body["appointmentPowerOnHour"] == 6
     assert command.body["appointmentPowerOnMin"] == 30

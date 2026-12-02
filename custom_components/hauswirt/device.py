@@ -64,6 +64,8 @@ class Request:
     # A later full-property write must not undo these protective settings.
     retained_properties: Mapping[str, int] = field(default_factory=dict)
     confirmation_properties: Mapping[str, int] = field(default_factory=dict)
+    # Schedule intents can still take effect after the fast polling window.
+    confirmation_group: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +94,7 @@ class SwitchSpec:
     on: str
     off: str
     track_reversal: bool = False
+    property_field: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -61,13 +61,13 @@ data:
 - `source: recipes` 列出 i7、i9 系列、A5 和 A7 的云端食谱。i7 和 i9 系列可将返回的 `id` 用作 `hauswirt.start_recipe` 的 `recipe_id`。A5 和 A7 支持查询食谱，启动使用内置菜单或 A7 保存的槽位。
 - `source: saved` 列出 i9 系列和 A7 保存的程序。i9 系列将 `id` 填入 `hauswirt.start_multi_program` 的 `multi_bake_id`。A7 将 `slot` 填入 `hauswirt.start_custom_bread` 的 `custom_slot`。
 - `hauswirt.get_baking_history` 支持 i9 系列，可指定页码。
-- `hauswirt.get_coffee_statistics` 支持 C5 和 C9，`month` 使用 `YYYY-MM`。返回累计次数 `counts` 和所选月份的使用日期 `dates`。
+- `hauswirt.get_coffee_statistics` 支持 C5 和 C9。请选择设备或其「运行状态」实体。`month` 使用 `YYYY-MM`，仅限定使用日期 `dates`，次数 `counts` 为累计值。
 
 炉内直播需在集成选项启用，并可选择 1080p、720p 或 480p。烘烤期间，HA 可按需使用 HLS 播放厂商提供的 RTMP 视频源。停止烘烤或卸载集成会停止 HA 播放。直播链路及 App 与 HA 同时观看行为待实机验证。
 
 ### 咖啡机设置
 
-可写参数显示在对应设备的「配置」中，设备上报后才更新控件。脚本可用 `hauswirt.set_coffee_settings` 在一次设备写入中设置多个参数。前一项设置还在等待回读时，集成会短暂阻止新的参数写入。关闭设备和取消定时仍按各型号的状态限制处理。
+可写参数显示在对应设备的「配置」中，设备上报后才更新控件。脚本可用 `hauswirt.set_coffee_settings` 在一次设备写入中设置多个参数。普通设置等待回读时，下一次全量写入最多暂缓约 6 秒。若预热或开机定时刚启用就取消，集成会在后续写入中保留取消值。重新启用同一个定时须等设备确认，其他设置在快速回读窗口后可以继续。关闭设备和取消定时仍按各型号的状态限制处理。
 
 C9 和 C6 Pro 的参数写入受「允许可能启动加热的操作」控制。C6 Pro 的待机设置以分钟显示，写入时转换成 App 的选档编号。C6 Pro 的关机遵循 App 的待机状态限制，蒸汽温控上下限待同型号实机确认。
 

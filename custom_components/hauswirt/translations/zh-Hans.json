@@ -801,7 +801,7 @@
     },
     "get_coffee_statistics": {
       "name": "查询咖啡统计",
-      "description": "读取 C5 或 C9 的操作累计次数及所选月份的使用日期。",
+      "description": "选择 C5、C9 设备或对应的「运行状态」实体。返回操作累计次数及所选月份的使用日期。",
       "fields": {
         "month": {
           "name": "月份",

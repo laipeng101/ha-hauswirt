@@ -4,6 +4,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .coffee import coffee_priority_available
 from .const import DOMAIN, MANUFACTURER
 from .coordinator import HauswirtCoordinator
 from .device import Device, Reading, Value
@@ -59,7 +60,12 @@ class CoffeeSettingEntity(HauswirtEntity):
     @property
     def available(self) -> bool:
         """Respect the same state and heater guard as the parameter action."""
-        return self.coordinator.control_available(self._control, self.reading)
+        reading = self.reading
+        return (
+            reading is not None
+            and self.coordinator.control_available(self._control, reading)
+            and (self._key != "priority_mode" or coffee_priority_available(reading))
+        )
 
     @property
     def reported_value(self) -> Value:

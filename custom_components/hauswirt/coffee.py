@@ -76,6 +76,7 @@ _SCHEDULE = {"daily": 0, "weekdays": 1, "weekends": 2, "custom": 3, "not_set": 5
 _PRIORITY = {"coffee": 0, "steam": 1}
 _SCHEDULE_PREFIXES = {"on": "appointmentPowerOn", "off": "appointmentPowerOff"}
 _POWER_ON_TIMER_SWITCH = f"{_SCHEDULE_PREFIXES['on']}Switch"
+_POWER_OFF_TIMER_SWITCH = f"{_SCHEDULE_PREFIXES['off']}Switch"
 _C6_TIMER_FIELDS = ("Cycle", "Hour", "Min", "CustomDays", "Switch")
 _C6_SWITCH_FIELDS = {
     "powerState",
@@ -181,14 +182,42 @@ def _property_value(model: int, field: str, value: object) -> int | None:
 
 
 def reported_properties_match(
-    device: Device, reading: Reading, expected: Mapping[str, int]
+    device: Device,
+    reading: Reading,
+    expected: Mapping[str, int],
+    *,
+    pending_off_field: str | None = None,
 ) -> bool:
     """Confirm that a direct read reports the coffee properties sent earlier."""
+    if pending_off_field == "coffee_power" and expected.get("powerState") == 0:
+        # An off reading can predate a queued on command during a reversal.
+        return False
     fields = _properties(reading.raw, device.product_id)
     return all(
         _property_value(device.product_id, field, fields.get(field)) == value
         for field, value in expected.items()
     )
+
+
+def pending_shutdown_schedule(
+    expected: Mapping[str, int], protected: Mapping[str, int]
+) -> dict[str, int]:
+    """Carry a pending automatic shutdown into a protective write."""
+    if protected.get(_POWER_OFF_TIMER_SWITCH) == 0:
+        return {}
+    return {
+        field: value
+        for field, value in expected.items()
+        if field.startswith(_SCHEDULE_PREFIXES["off"])
+    }
+
+
+def schedule_property_group(field: str) -> str:
+    """Group the fields of a timer under its enable property."""
+    for prefix in _SCHEDULE_PREFIXES.values():
+        if field.startswith(prefix):
+            return f"{prefix}Switch"
+    return field
 
 
 def _choice(choices: Mapping[str, int], value: object) -> str | None:
@@ -374,7 +403,7 @@ def _set_settings(device: Device, reading: Reading, params: JsonObject) -> Reque
         if key == "priority_mode" and device.product_id == _C6_PRO:
             if not isinstance(raw_value, str) or raw_value not in _PRIORITY:
                 raise ControlError("invalid_parameters")
-            if reading.status not in _HEATER_START_STATES:
+            if not coffee_priority_available(reading):
                 raise ControlError("invalid_state")
             changes["priorityMode"] = _PRIORITY[raw_value]
             continue
@@ -414,21 +443,33 @@ def _set_preheat(device: Device, reading: Reading, params: JsonObject) -> Reques
         return replace(
             request, retained_properties={"appointmentType": _PREHEAT[repeat]}
         )
-    return request
+    return replace(
+        request, confirmation_properties=changes, confirmation_group="appointmentType"
+    )
 
 
 def _switch(
     device: Device, reading: Reading, _params: JsonObject, *, field: str, value: int
 ) -> Request:
-    if field in ("appointmentPowerOnSwitch", "appointmentPowerOffSwitch"):
+    if value == 1 and field in (_POWER_ON_TIMER_SWITCH, _POWER_OFF_TIMER_SWITCH):
         prefix = field.removesuffix("Switch")
         fields = _properties(reading.raw, device.product_id)
         if _choice(_SCHEDULE, fields.get(f"{prefix}Cycle")) in (None, "not_set"):
             raise ControlError("invalid_state")
     changes = {field: value}
     request = _property_request(device, reading, changes)
-    if field == _POWER_ON_TIMER_SWITCH and value == 0:
+    if value == 0 and field in (
+        "powerState",
+        _POWER_ON_TIMER_SWITCH,
+        _POWER_OFF_TIMER_SWITCH,
+    ):
         return replace(request, retained_properties=changes)
+    if value == 1 and field in (_POWER_ON_TIMER_SWITCH, _POWER_OFF_TIMER_SWITCH):
+        return replace(
+            request,
+            confirmation_properties=changes,
+            confirmation_group=field,
+        )
     return request
 
 
@@ -451,16 +492,24 @@ def _set_power_schedule(
     ):
         raise ControlError("invalid_parameters")
     prefix = _SCHEDULE_PREFIXES[direction]
-    return _property_request(
-        device,
-        reading,
-        {
-            f"{prefix}Cycle": _SCHEDULE[repeat],
-            f"{prefix}Hour": hour,
-            f"{prefix}Min": minute,
-            f"{prefix}CustomDays": days,
-            f"{prefix}Switch": 1,
-        },
+    changes = {
+        f"{prefix}Cycle": _SCHEDULE[repeat],
+        f"{prefix}Hour": hour,
+        f"{prefix}Min": minute,
+        f"{prefix}CustomDays": days,
+        f"{prefix}Switch": 1,
+    }
+    confirmed = (
+        changes
+        if repeat == "custom"
+        else {
+            key: value for key, value in changes.items() if key != f"{prefix}CustomDays"
+        }
+    )
+    return replace(
+        _property_request(device, reading, changes),
+        confirmation_properties=confirmed,
+        confirmation_group=f"{prefix}Switch",
     )
 
 
@@ -476,10 +525,9 @@ def _clear_power_schedule(
         raise ControlError("invalid_parameters")
     prefix = _SCHEDULE_PREFIXES[direction]
     changes = {f"{prefix}Cycle": _SCHEDULE["not_set"], f"{prefix}Switch": 0}
-    request = _property_request(device, reading, changes)
-    if direction == "on":
-        return replace(request, retained_properties=changes)
-    return request
+    return replace(
+        _property_request(device, reading, changes), retained_properties=changes
+    )
 
 
 def _setting_sensors(model: int) -> tuple[SensorSpec, ...]:
@@ -505,6 +553,11 @@ def coffee_selects(model: int) -> dict[str, tuple[str, ...]]:
     if model == _C6_PRO:
         options["priority_mode"] = tuple(_PRIORITY)
     return options
+
+
+def coffee_priority_available(reading: Reading) -> bool:
+    """Check the device phase in which the App allows boiler priority changes."""
+    return reading.status in _HEATER_START_STATES
 
 
 def supports_coffee_statistics(device: Device) -> bool:
@@ -700,9 +753,7 @@ PROFILES = {
                     ),
                     _SETTING_STATES,
                     heating=direction == "on" and operation == "enable",
-                    transition=direction == "on" and operation == "enable",
                     button=False,
-                    transition_key=f"power_{direction}_schedule_enabled",
                 )
                 for direction, prefix in _SCHEDULE_PREFIXES.items()
                 for operation in ("enable", "disable")
@@ -715,8 +766,9 @@ PROFILES = {
                     f"power_{direction}_schedule_enabled",
                     f"power_{direction}_schedule_enable",
                     f"power_{direction}_schedule_disable",
+                    property_field=f"{prefix}Switch",
                 )
-                for direction in _SCHEDULE_PREFIXES
+                for direction, prefix in _SCHEDULE_PREFIXES.items()
             ),
         ),
         cycle_states=_CYCLE_STATES,

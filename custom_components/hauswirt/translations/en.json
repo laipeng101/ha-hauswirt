@@ -801,7 +801,7 @@
     },
     "get_coffee_statistics": {
       "name": "Get coffee statistics",
-      "description": "Read C5 or C9 operation counts and the dates used during the specified month.",
+      "description": "Select a C5 or C9 device or its Operating status sensor. Returns lifetime operation counts and usage dates for the selected month.",
       "fields": {
         "month": {
           "name": "Month",
