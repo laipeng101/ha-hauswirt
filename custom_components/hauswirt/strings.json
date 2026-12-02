@@ -396,6 +396,18 @@
       },
       "stop": {
         "name": "Stop program"
+      },
+      "start_oven_program": {
+        "name": "Start oven program"
+      },
+      "adjust_oven_program": {
+        "name": "Apply program adjustments"
+      },
+      "load_oven_recipes": {
+        "name": "Load cloud recipes"
+      },
+      "start_recipe": {
+        "name": "Start selected recipe"
       }
     },
     "switch": {
@@ -413,6 +425,9 @@
       },
       "steam_heater_enabled": {
         "name": "Steam heating"
+      },
+      "heating_protection": {
+        "name": "Heating protection"
       }
     },
     "event": {
@@ -475,6 +490,21 @@
       },
       "steam_target_temperature": {
         "name": "Steam target temperature"
+      },
+      "oven_setting_top_temperature": {
+        "name": "Set upper zone temperature"
+      },
+      "oven_setting_bottom_temperature": {
+        "name": "Set lower zone temperature"
+      },
+      "oven_setting_back_temperature": {
+        "name": "Set rear zone temperature"
+      },
+      "oven_setting_duration": {
+        "name": "Set program duration"
+      },
+      "oven_recipe_page": {
+        "name": "Recipe page"
       }
     },
     "select": {
@@ -523,6 +553,28 @@
           "170": "170 minutes",
           "180": "180 minutes"
         }
+      },
+      "selected_oven_program": {
+        "name": "Select oven program",
+        "state": {
+          "top_bottom": "Top and bottom heat",
+          "convection": "Convection",
+          "proof": "Proofing",
+          "top": "Top heat",
+          "bottom": "Bottom heat",
+          "chiffon": "Chiffon",
+          "toast": "Toast",
+          "cookies": "Cookies",
+          "dinner_rolls": "Dinner rolls",
+          "chinese_pastry": "Chinese pastry",
+          "artisan_bread": "Artisan bread",
+          "croissants": "Croissants",
+          "dehydrate": "Dehydrate",
+          "air_fry": "Air fry"
+        }
+      },
+      "selected_oven_recipe": {
+        "name": "Select cloud recipe"
       }
     }
   },

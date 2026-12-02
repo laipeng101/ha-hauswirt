@@ -8,9 +8,11 @@ DOMAIN = "hauswirt"
 CONF_ALLOW_HEATING = "allow_heating"
 CONF_CAMERA_RESOLUTION = "camera_resolution"
 CONF_ENABLE_CAMERA = "enable_camera"
+CONF_I7_HEATING = "i7_heating"
 CONF_PHONE = "phone"
 CONF_USER_ID = "user_id"
 MANUFACTURER = "Hauswirt"
+MAX_PROGRAM_PAGE = 10000
 UPDATE_INTERVAL = timedelta(seconds=30)
 PLATFORMS = (
     Platform.SENSOR,

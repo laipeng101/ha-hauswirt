@@ -14,7 +14,7 @@ from homeassistant.helpers.service import (
 )
 
 from .bread import MAX_BREAD_PROGRAM_DURATION
-from .const import DOMAIN
+from .const import DOMAIN, MAX_PROGRAM_PAGE
 from .device import as_id, as_int
 from .oven import BACK, BOTTOM, TOP
 
@@ -162,7 +162,7 @@ def async_register_actions(hass: HomeAssistant) -> None:
         required_features=(ACTION_FEATURES["list_programs"],),
         schema={
             vol.Required("source"): vol.In(("built_in", "recipes", "saved")),
-            vol.Optional("page", default=1): _range(1, 10000),
+            vol.Optional("page", default=1): _range(1, MAX_PROGRAM_PAGE),
         },
         supports_response=SupportsResponse.ONLY,
     )

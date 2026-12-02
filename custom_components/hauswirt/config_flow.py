@@ -197,7 +197,9 @@ class HauswirtOptionsFlow(config_entries.OptionsFlowWithReload):
     ) -> FlowResult:
         """Show the integration options."""
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(
+                data={**self.config_entry.options, **user_input}
+            )
         options = self.config_entry.options
         return self.async_show_form(
             step_id="init",

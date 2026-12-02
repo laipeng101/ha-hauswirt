@@ -396,6 +396,18 @@
       },
       "stop": {
         "name": "停止程序"
+      },
+      "start_oven_program": {
+        "name": "启动烤箱程序"
+      },
+      "adjust_oven_program": {
+        "name": "应用烘烤参数"
+      },
+      "load_oven_recipes": {
+        "name": "加载云端食谱"
+      },
+      "start_recipe": {
+        "name": "启动所选食谱"
       }
     },
     "switch": {
@@ -413,6 +425,9 @@
       },
       "steam_heater_enabled": {
         "name": "蒸汽加热"
+      },
+      "heating_protection": {
+        "name": "加热保护"
       }
     },
     "event": {
@@ -475,6 +490,21 @@
       },
       "steam_target_temperature": {
         "name": "蒸汽目标温度"
+      },
+      "oven_setting_top_temperature": {
+        "name": "上管设定温度"
+      },
+      "oven_setting_bottom_temperature": {
+        "name": "下管设定温度"
+      },
+      "oven_setting_back_temperature": {
+        "name": "后管设定温度"
+      },
+      "oven_setting_duration": {
+        "name": "设定程序时长"
+      },
+      "oven_recipe_page": {
+        "name": "食谱页码"
       }
     },
     "select": {
@@ -523,6 +553,28 @@
           "170": "170 分钟",
           "180": "180 分钟"
         }
+      },
+      "selected_oven_program": {
+        "name": "选择烤箱程序",
+        "state": {
+          "top_bottom": "上下管",
+          "convection": "风炉",
+          "proof": "发酵",
+          "top": "单上管",
+          "bottom": "单下管",
+          "chiffon": "戚风",
+          "toast": "吐司",
+          "cookies": "饼干",
+          "dinner_rolls": "小餐包",
+          "chinese_pastry": "中式酥",
+          "artisan_bread": "欧包",
+          "croissants": "牛角包",
+          "dehydrate": "果干",
+          "air_fry": "空气炸"
+        }
+      },
+      "selected_oven_recipe": {
+        "name": "选择云端食谱"
       }
     }
   },

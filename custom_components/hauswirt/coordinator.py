@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Self
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
@@ -35,6 +35,7 @@ from .const import (
     CONF_ALLOW_HEATING,
     CONF_CAMERA_RESOLUTION,
     CONF_ENABLE_CAMERA,
+    CONF_I7_HEATING,
     DOMAIN,
     UPDATE_INTERVAL,
 )
@@ -53,6 +54,7 @@ from .device import (
     as_text,
 )
 from .i7 import PROGRAMS as I7_PROGRAMS
+from .i7_settings import I7Settings
 from .i9 import (
     CAMERA_RESOLUTIONS,
     DEFAULT_CAMERA_RESOLUTION,
@@ -145,6 +147,7 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         )
         self.client = client
         self.devices: tuple[Device, ...] = ()
+        self.i7_settings: dict[str, I7Settings] = {}
         self.camera_enabled = False
         self._device_locks: dict[str, asyncio.Lock] = {}
         self._poll_readbacks: dict[str, Reading] | None = None
@@ -164,6 +167,37 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         """Read the integration option for heating and extraction commands."""
         return self.config_entry.options.get(CONF_ALLOW_HEATING, False) is True
 
+    def device_heating_allowed(self, device: Device) -> bool:
+        """Keep the existing account default until an i7 has its own setting."""
+        if device.product_id == 5:
+            overrides = as_object(self.config_entry.options.get(CONF_I7_HEATING))
+            if device.id in overrides:
+                return overrides[device.id] is True
+        return self.heating_allowed
+
+    @callback
+    def async_set_i7_heating(self, device: Device, allowed: bool) -> None:
+        """Persist the device's protection and refresh controls without a reload."""
+        if not self._entry_loaded:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="entry_unavailable"
+            )
+        options = self.config_entry.options
+        overrides = as_object(options.get(CONF_I7_HEATING))
+        self.hass.config_entries.async_update_entry(
+            self.config_entry,
+            options={**options, CONF_I7_HEATING: {**overrides, device.id: allowed}},
+        )
+        self.async_update_listeners()
+
+    @callback
+    def async_update_listeners(self) -> None:
+        """Reconcile active i7 edits before publishing the state to entities."""
+        readings = self.data if self.last_update_success and self.data else {}
+        for device_id, settings in self.i7_settings.items():
+            settings.observe(readings.get(device_id))
+        super().async_update_listeners()
+
     @property
     def _entry_loaded(self) -> bool:
         return (
@@ -180,6 +214,9 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         except CloudError as err:
             raise ConfigEntryNotReady("Unable to load Hauswirt devices") from err
         self._device_locks = {device.id: asyncio.Lock() for device in self.devices}
+        self.i7_settings = {
+            device.id: I7Settings() for device in self.devices if device.product_id == 5
+        }
         self.camera_enabled = self.config_entry.options.get(
             CONF_ENABLE_CAMERA, False
         ) is True and any(device.product_id == 6 for device in self.devices)
@@ -471,7 +508,11 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                 self._readback_tasks.pop(device.id)
 
     def control_available(
-        self, control: Control, reading: Reading | None, data: JsonObject | None = None
+        self,
+        device: Device,
+        control: Control,
+        reading: Reading | None,
+        data: JsonObject | None = None,
     ) -> bool:
         """Check whether a control can be offered for the snapshot."""
         return (
@@ -481,7 +522,7 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             and (control.states is None or reading.status in control.states)
             and (
                 not control.requires_heating(data)
-                or self.heating_allowed
+                or self.device_heating_allowed(device)
                 and not reading.faults
             )
         )
@@ -493,11 +534,11 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             raise ControlError("entry_unavailable")
         requires_heating = control.requires_heating(data)
         if requires_heating:
-            if not self.heating_allowed:
+            if not self.device_heating_allowed(device):
                 raise ControlError("heating_disabled")
             if reading.faults:
                 raise ControlError("active_fault")
-        if not self.control_available(control, reading, data):
+        if not self.control_available(device, control, reading, data):
             raise ControlError("invalid_state")
         if requires_heating and device.id in self._pending:
             raise ControlError("transition_pending")
@@ -511,7 +552,7 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="unsupported_action"
             )
-        if control.requires_heating(data) and not self.heating_allowed:
+        if control.requires_heating(data) and not self.device_heating_allowed(device):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="heating_disabled"
             )

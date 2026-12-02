@@ -20,6 +20,7 @@ async def async_get_config_entry_diagnostics(
         "devices": [
             {
                 "product_id": device.product_id,
+                "remote_heating_enabled": runtime.device_heating_allowed(device),
                 "status": reading.status
                 if (reading := readings.get(device.id))
                 else None,

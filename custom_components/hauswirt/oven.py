@@ -69,6 +69,19 @@ class Program:
     preheat: bool = True
     linked_temperatures: bool = False
 
+    def temperature_valid(self, value: int) -> bool:
+        """Check the permitted setpoints for any active zone."""
+        return (
+            self.minimum <= value <= self.maximum
+            and (value - self.minimum) % self.temperature_step == 0
+        )
+
+    def duration_valid(self, value: int) -> bool:
+        """Check the program's minute range and the App's segmented ruler."""
+        return self.minimum_duration <= value <= self.maximum_duration and (
+            not self.segmented or value % (10 if value <= 120 else 30) == 0
+        )
+
     def details(
         self,
         params: JsonObject,
@@ -101,23 +114,14 @@ class Program:
         fields: dict[str, int] = {}
         for zone, raw in raw_temperatures.items():
             value = as_int(raw)
-            if (
-                value is None
-                or not self.minimum <= value <= self.maximum
-                or (value - self.minimum) % self.temperature_step
-            ):
+            if value is None or not self.temperature_valid(value):
                 raise ControlError("invalid_parameters")
             fields[ZONE_NAMES[zone]] = value
 
         duration = as_int(
             params.get("duration", self.duration if reading is None else None)
         )
-        if (
-            duration is None
-            or not self.minimum_duration <= duration <= self.maximum_duration
-        ):
-            raise ControlError("invalid_parameters")
-        if self.segmented and duration % (10 if duration <= 120 else 30):
+        if duration is None or not self.duration_valid(duration):
             raise ControlError("invalid_parameters")
         fields["时间"] = duration
         identity = {"productModeId": self.id, "productModeName": name or self.name}

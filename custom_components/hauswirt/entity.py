@@ -8,6 +8,7 @@ from .coffee import coffee_priority_available
 from .const import DOMAIN, MANUFACTURER
 from .coordinator import HauswirtCoordinator
 from .device import Device, Reading, Value
+from .oven import OVEN_READY, Program
 from .profiles import PROFILES
 
 
@@ -63,7 +64,7 @@ class CoffeeSettingEntity(HauswirtEntity):
         reading = self.reading
         return (
             reading is not None
-            and self.coordinator.control_available(self._control, reading)
+            and self.coordinator.control_available(self.device, self._control, reading)
             and (self._key != "priority_mode" or coffee_priority_available(reading))
         )
 
@@ -79,3 +80,28 @@ class CoffeeSettingEntity(HauswirtEntity):
         await self.coordinator.async_execute(
             self.device, "set_coffee_settings", {self._key: value}
         )
+
+
+class I7ControlEntity(HauswirtEntity):
+    """Share the local oven settings between the i7 device-page controls."""
+
+    def __init__(
+        self, coordinator: HauswirtCoordinator, device: Device, key: str
+    ) -> None:
+        super().__init__(coordinator, device, key)
+        self.settings = coordinator.i7_settings[device.id]
+
+    @property
+    def can_select_program(self) -> bool:
+        reading = self.reading
+        return (
+            reading is not None
+            and reading.online is True
+            and reading.status in OVEN_READY
+        )
+
+    @property
+    def editable_program(self) -> Program | None:
+        if self.settings.active is not None:
+            return self.settings.active.program
+        return self.settings.program if self.can_select_program else None

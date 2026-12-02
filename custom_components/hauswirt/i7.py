@@ -1,6 +1,6 @@
 """Cloud device profile for the i7 oven (product ID 5)."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 
 from .device import (
@@ -13,6 +13,9 @@ from .device import (
     Request,
     SensorSpec,
     SwitchSpec,
+    as_id,
+    as_int,
+    as_object,
 )
 from .oven import (
     BACK,
@@ -48,6 +51,49 @@ PROGRAMS = (
 )
 PROGRAMS_BY_ID = {program.id: program for program in PROGRAMS}
 PROGRAMS_BY_KEY = {program.key: program for program in PROGRAMS}
+SKIP_STATES = frozenset(("preheating",))
+ADJUST_STATES = frozenset(("baking", "paused"))
+EDIT_STATES = SKIP_STATES | ADJUST_STATES
+EXPECTED_ACTIVE_SETTINGS = "_expected_active_settings"
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveSettings:
+    """The reported program and setpoints that the device page can edit."""
+
+    program: Program
+    status: str
+    values: dict[str, int]
+    history_code: str | None
+    relation_id: str | None
+
+
+def active_settings(reading: Reading | None) -> ActiveSettings | None:
+    """Identify the active draft's source without its changing countdown."""
+    if (
+        reading is None
+        or reading.online is not True
+        or reading.status not in EDIT_STATES
+    ):
+        return None
+    bake = as_object(reading.raw.get("bakeParam"))
+    mode = as_int(bake.get("bakeMode"))
+    if mode is None or (program := PROGRAMS_BY_ID.get(mode)) is None:
+        return None
+    values = {
+        zone: value
+        for zone in program.zones
+        if (value := as_int(reading.values.get(zone))) is not None
+    }
+    if (duration := as_int(reading.values.get("program_duration"))) is not None:
+        values["duration"] = duration
+    return ActiveSettings(
+        program,
+        reading.status,
+        values,
+        as_id(bake.get("bakeHistoryCode")),
+        as_id(bake.get("relationId")),
+    )
 
 
 def _program_command(
@@ -60,6 +106,10 @@ def _program_command(
             raise ControlError("invalid_parameters")
         details = program.details(params)
     else:
+        if (
+            expected := params.get(EXPECTED_ACTIVE_SETTINGS)
+        ) is not None and expected != active_settings(reading):
+            raise ControlError("invalid_state")
         program = active_program(reading, PROGRAMS_BY_ID)
         details = program.details(params, reading)
 
@@ -146,14 +196,14 @@ PROFILE = Profile(
         ),
         "skip_preheat": Control(
             partial(_program_command, action="skip"),
-            frozenset(("preheating",)),
+            SKIP_STATES,
             heating=True,
             transition=True,
             button=False,
         ),
         "adjust_oven_program": Control(
             partial(_program_command, action="adjust"),
-            frozenset(("baking", "paused")),
+            ADJUST_STATES,
             heating=True,
             button=False,
         ),
