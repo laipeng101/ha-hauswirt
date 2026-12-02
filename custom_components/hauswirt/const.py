@@ -6,6 +6,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "hauswirt"
 CONF_ALLOW_HEATING = "allow_heating"
+CONF_ENABLE_CAMERA = "enable_camera"
 CONF_PHONE = "phone"
 CONF_USER_ID = "user_id"
 MANUFACTURER = "Hauswirt"

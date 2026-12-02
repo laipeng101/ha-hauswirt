@@ -18,7 +18,8 @@ from .device import (
 )
 
 BASE_URL = "https://shanghongbei.com/app"
-TIMEOUT = aiohttp.ClientTimeout(total=12)
+REQUEST_TIMEOUT = 12
+TIMEOUT = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
 
 
 class CloudError(Exception):

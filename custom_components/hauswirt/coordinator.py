@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Self
 
@@ -19,7 +19,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import AuthenticationExpired, CloudClient, CloudError, RateLimited, Rejected
 from .bread import BREAD_MENUS
 from .coffee import reported_properties_match
-from .const import CONF_ALLOW_HEATING, DOMAIN, UPDATE_INTERVAL
+from .const import CONF_ALLOW_HEATING, CONF_ENABLE_CAMERA, DOMAIN, UPDATE_INTERVAL
 from .device import (
     Control,
     ControlError,
@@ -37,8 +37,10 @@ from .i7 import PROGRAMS as I7_PROGRAMS
 from .i9 import PROGRAMS as I9_PROGRAMS
 from .i9 import (
     baking_history_request,
+    live_stream_request,
     preheat_cycle,
     read_baking_history,
+    read_live_stream,
     skip_preheat_recipe_id,
 )
 from .profiles import PROFILES
@@ -93,6 +95,7 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         )
         self.client = client
         self.devices: tuple[Device, ...] = ()
+        self.camera_enabled = False
         self._lock = asyncio.Lock()
         # A successful POST can precede device delivery. Keep a second
         # transition from reusing the same starting state.
@@ -119,6 +122,9 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             raise ConfigEntryAuthFailed from err
         except CloudError as err:
             raise ConfigEntryNotReady("Unable to load Hauswirt devices") from err
+        self.camera_enabled = self.config_entry.options.get(
+            CONF_ENABLE_CAMERA, False
+        ) is True and any(device.product_id == 6 for device in self.devices)
 
     async def _async_read(self, device: Device) -> Reading:
         profile = PROFILES[device.product_id]
@@ -494,3 +500,39 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="cloud_unavailable"
                 ) from None
+
+    async def async_camera_source(
+        self, device: Device, can_open: Callable[[], bool]
+    ) -> str | None:
+        """Open the vendor stream only on demand during a bake."""
+
+        def permitted() -> bool:
+            return (
+                self.camera_enabled
+                and self.config_entry.options.get(CONF_ENABLE_CAMERA) is True
+                and self._entry_loaded
+                and can_open()
+            )
+
+        try:
+            async with self._lock:
+                if not permitted():
+                    return None
+                reading = await self._async_read(device)
+                if not permitted():
+                    return None
+                path, query = live_stream_request(device, reading)
+            # The live endpoint can stall while other operations update the bake.
+            source = await self.client.async_read(path, query)
+            async with self._lock:
+                if not permitted():
+                    return None
+                live_stream_request(device, await self._async_read(device))
+                if permitted():
+                    return read_live_stream(source)
+        except AuthenticationExpired:
+            if self._entry_loaded:
+                self.config_entry.async_start_reauth(self.hass)
+        except (CloudError, ControlError):
+            pass
+        return None

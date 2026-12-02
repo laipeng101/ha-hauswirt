@@ -2,14 +2,14 @@
 
 海氏烘焙 Home Assistant 自定义集成。使用 App 账号发现已经绑定的家电，同一账号可以接入多台设备。
 
-当前是本地开发版。协议依据为海氏烘焙 Android 2.8.40，使用模拟云端响应验证 Home Assistant 接入。实际账号、各固件对控制指令的响应及 HTTP 状态刷新时效待实机验证。[App 分发页](https://sj.qq.com/appdetail/com.hauswirt.oven)
+当前是本地开发版。协议依据为海氏烘焙 Android 2.8.40，使用模拟云端响应验证 Home Assistant 接入。实际账号、各固件对控制指令的响应、HTTP 状态刷新时效及摄像头播放待实机验证。[App 分发页](https://sj.qq.com/appdetail/com.hauswirt.oven)
 
 ## 设备功能
 
 | App 产品 ID | 型号 | 已实现的设备接口 |
 | --- | --- | --- |
 | 5 | i7 联网版 | 状态、目标温区、倒计时、故障、炉灯、5 种手动模式、9 种预设、食谱启动、跳过预热、调整、暂停、继续、停止和完成确认 |
-| 6 | i9 系列 | 8 种程序、单独预热、跳过预热、调整、暂停、继续、停止、完成确认、追加烘烤、食谱、启动已保存的多段程序和烘焙历史。App 的部分页面也将此产品 ID 显示为 i7 Max |
+| 6 | i9 系列 | 8 种程序、单独预热、跳过预热、调整、暂停、继续、停止、完成确认、追加烘烤、食谱、启动已保存的多段程序、烘焙历史和可选炉内直播。App 的部分页面也将此产品 ID 显示为 i7 Max |
 | 7 | A5 | 27 种菜单、按菜单设置烤色、投料和预约完成时间、暂停、继续、停止、完成确认和追加烘烤 |
 | 65 | A7 | 35 种菜单，增加适用模式的档位和启动已保存的自定义程序 |
 | 9 | C5 | 研磨时长、咖啡温度档位、浓缩和美式杯量、预浸泡、热水量和牛奶目标温度 |
@@ -56,6 +56,8 @@ data:
 - `source: recipes` 列出 i7 和 i9 系列烤箱的食谱。将返回的 `id` 填入 `hauswirt.start_recipe` 的 `recipe_id`。
 - `source: saved` 列出 i9 系列和 A7 保存的程序。i9 系列将 `id` 填入 `hauswirt.start_multi_program` 的 `multi_bake_id`。A7 将 `slot` 填入 `hauswirt.start_custom_bread` 的 `custom_slot`。
 - `hauswirt.get_baking_history` 支持 i9 系列，可指定页码。
+
+炉内直播需在集成选项启用。烘烤期间，HA 可按需使用 HLS 播放厂商提供的 RTMP 视频源。停止烘烤或卸载集成会停止 HA 播放。直播链路及 App 与 HA 同时观看行为待实机验证。
 
 ## 开发与验证
 

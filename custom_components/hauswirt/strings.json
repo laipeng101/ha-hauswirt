@@ -43,10 +43,12 @@
       "init": {
         "title": "Hauswirt options",
         "data": {
-          "allow_heating": "Allow actions that can heat the appliance"
+          "allow_heating": "Allow actions that can heat the appliance",
+          "enable_camera": "Enable i9 oven live view"
         },
         "data_description": {
-          "allow_heating": "Enables explicit start, resume, temperature changes and supported schedules."
+          "allow_heating": "Enables explicit start, resume, temperature changes and supported schedules.",
+          "enable_camera": "Requests the vendor's RTMP video source when the i9 camera is opened during baking."
         }
       }
     }
@@ -416,6 +418,11 @@
             }
           }
         }
+      }
+    },
+    "camera": {
+      "oven_camera": {
+        "name": "Oven camera"
       }
     }
   },

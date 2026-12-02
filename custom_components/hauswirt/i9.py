@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+from urllib.parse import urlsplit
 
 from .api import InvalidResponse
 from .device import (
@@ -405,6 +406,42 @@ def read_baking_history(
             }
         )
     return history
+
+
+def live_stream_request(
+    device: Device, reading: Reading, resolution: int = 1
+) -> tuple[str, dict[str, str]]:
+    """Build the on-demand request that opens a live oven camera stream."""
+    if (
+        device.product_id != 6
+        or type(resolution) is not int
+        or resolution not in (1, 2, 3)
+    ):
+        raise ControlError("invalid_parameters")
+    if reading.status != "baking" or reading.online is not True:
+        raise ControlError("invalid_state")
+    return f"/device/{device.id}/live", {"videoResolution": str(resolution)}
+
+
+def read_live_stream(data: JsonObject) -> str:
+    """Return the temporary RTMP source for the video player."""
+    url = data.get("liveUrl")
+    if not isinstance(url, str) or any(
+        char.isspace() or ord(char) < 32 for char in url
+    ):
+        raise InvalidResponse
+    try:
+        source = urlsplit(url)
+        if (
+            source.scheme != "rtmp"
+            or not source.hostname
+            or source.username is not None
+            or source.port == 0
+        ):
+            raise InvalidResponse
+    except ValueError:
+        raise InvalidResponse from None
+    return url
 
 
 PROFILE = Profile(

@@ -43,10 +43,12 @@
       "init": {
         "title": "海氏集成选项",
         "data": {
-          "allow_heating": "允许可能启动加热的操作"
+          "allow_heating": "允许可能启动加热的操作",
+          "enable_camera": "启用 i9 系列炉内直播"
         },
         "data_description": {
-          "allow_heating": "允许显式启动、继续运行、调整加热参数和设置适用的开机定时。"
+          "allow_heating": "允许显式启动、继续运行、调整加热参数和设置适用的开机定时。",
+          "enable_camera": "在 i9 烘烤期间打开摄像头时，请求厂商 RTMP 视频源。"
         }
       }
     }
@@ -416,6 +418,11 @@
             }
           }
         }
+      }
+    },
+    "camera": {
+      "oven_camera": {
+        "name": "炉内摄像头"
       }
     }
   },

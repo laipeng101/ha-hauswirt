@@ -20,6 +20,7 @@ from homeassistant.helpers.selector import (
 from .api import AuthenticationExpired, CloudClient, CloudError, RateLimited, Rejected
 from .const import (
     CONF_ALLOW_HEATING,
+    CONF_ENABLE_CAMERA,
     CONF_PHONE,
     CONF_USER_ID,
     DOMAIN,
@@ -200,6 +201,10 @@ class HauswirtOptionsFlow(config_entries.OptionsFlowWithReload):
                     vol.Required(
                         CONF_ALLOW_HEATING,
                         default=options.get(CONF_ALLOW_HEATING, False),
+                    ): bool,
+                    vol.Required(
+                        CONF_ENABLE_CAMERA,
+                        default=options.get(CONF_ENABLE_CAMERA, False),
                     ): bool,
                 }
             ),

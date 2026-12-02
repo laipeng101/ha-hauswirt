@@ -2,11 +2,14 @@
 
 import pytest
 
+from custom_components.hauswirt.api import InvalidResponse
 from custom_components.hauswirt.device import ControlError, Device, Reading, Request
 from custom_components.hauswirt.i9 import (
     PROFILE,
     baking_history_request,
+    live_stream_request,
     read_baking_history,
+    read_live_stream,
 )
 
 OVEN = Device("oven-6", 6, "Test oven", "i9")
@@ -285,3 +288,28 @@ def test_history_read_matches_pagination_and_omits_live_cycle_and_media() -> Non
             ],
         }
     ]
+
+
+def test_camera_request_is_baking_only_with_vendor_resolution() -> None:
+    assert live_stream_request(OVEN, _reading(6), 2) == (
+        "/device/oven-6/live",
+        {"videoResolution": "2"},
+    )
+    with pytest.raises(ControlError, match="invalid_state"):
+        live_stream_request(OVEN, _reading(7))
+    with pytest.raises(ControlError, match="invalid_parameters"):
+        live_stream_request(OVEN, _reading(6), 4)
+
+
+def test_camera_adapter_passes_signed_rtmp_through_to_player() -> None:
+    url = "rtmp://media.invalid/oven/stream?auth_key=test-signature"
+    assert read_live_stream({"liveUrl": url}) == url
+    for invalid in (
+        {},
+        {"liveUrl": "https://media.invalid/oven/stream.m3u8"},
+        {"liveUrl": "rtmp:///no-host"},
+        {"liveUrl": "rtmp://media.invalid:invalid/oven/stream"},
+        {"liveUrl": "rtmp://media.invalid/oven\n/stream"},
+    ):
+        with pytest.raises(InvalidResponse):
+            read_live_stream(invalid)

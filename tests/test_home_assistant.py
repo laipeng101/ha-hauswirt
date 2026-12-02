@@ -1,6 +1,7 @@
 """Exercise the integration through actual Home Assistant entry points."""
 
 import asyncio
+import logging
 import re
 from collections import defaultdict
 from contextlib import asynccontextmanager
@@ -8,21 +9,25 @@ from copy import deepcopy
 from inspect import isawaitable
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from aiohttp import ClientConnectionError
 from homeassistant import bootstrap, loader
+from homeassistant.auth import auth_manager_from_config
 from homeassistant.config_entries import ConfigEntries, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.helpers.service import async_get_all_descriptions
+from homeassistant.setup import async_setup_component
 from yarl import URL
 
 from custom_components.hauswirt.api import BASE_URL
 from custom_components.hauswirt.const import (
     CONF_ALLOW_HEATING,
+    CONF_ENABLE_CAMERA,
     DOMAIN,
 )
 from custom_components.hauswirt.diagnostics import async_get_config_entry_diagnostics
@@ -227,6 +232,7 @@ async def test_discovers_all_app_models_through_sms(hass, cloud):
             ]
             == TOKEN
         )
+    assert not hass.services.has_service("camera", "turn_on")
 
     dump = await async_get_config_entry_diagnostics(hass, entry)
     assert len(dump["devices"]) == len(rows)
@@ -270,7 +276,7 @@ async def test_native_action_sends_one_command_per_device(hass, cloud, oven):
     options = await hass.config_entries.options.async_init(entry.entry_id)
     assert options["step_id"] == "init"
     saved = await hass.config_entries.options.async_configure(
-        options["flow_id"], {CONF_ALLOW_HEATING: True}
+        options["flow_id"], {CONF_ALLOW_HEATING: True, CONF_ENABLE_CAMERA: False}
     )
     await hass.async_block_till_done()
     assert saved["type"] is FlowResultType.CREATE_ENTRY
@@ -1087,3 +1093,273 @@ async def test_expired_session_enters_reauth_without_sending_sms(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
     assert entry.data["token"] == ("new-session-token" if user_id == 12345 else TOKEN)
+
+
+@pytest.fixture
+async def oven_camera(hass, cloud, monkeypatch, unused_tcp_port):
+    from homeassistant.components.camera import get_camera_from_entity_id
+
+    hass.auth = await auth_manager_from_config(hass, [], [])
+    monkeypatch.setattr(
+        "homeassistant.components.http.async_get_source_ip",
+        AsyncMock(return_value="127.0.0.1"),
+    )
+    assert await async_setup_component(
+        hass,
+        "http",
+        {"http": {"server_host": ["127.0.0.1"], "server_port": unused_tcp_port}},
+    )
+    raw = _oven_state(9)
+    cloud.get(DEVICE_LIST, payload=response([_device(6, "i9", "i9")]), repeat=True)
+    cloud.get(f"{BASE_URL}/device/i9", payload=lambda: response(raw), repeat=True)
+    entry = _entry(await _login(hass))
+    assert _entity(hass, "camera", "i9_oven_camera") is None
+    options = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(
+        options["flow_id"], {CONF_ENABLE_CAMERA: True, CONF_ALLOW_HEATING: False}
+    )
+    await hass.async_block_till_done()
+    camera_id = _entity(hass, "camera", "i9_oven_camera")
+    return entry, get_camera_from_entity_id(hass, camera_id), raw
+
+
+LIVE_URL = f"{BASE_URL}/device/i9/live?videoResolution=1"
+VIDEO_SOURCE = "rtmp://vendor.example/live/i9?auth_key=fixture-only"
+
+
+async def test_oven_video_is_requested_only_on_demand_while_baking(
+    hass, cloud, monkeypatch, oven_camera
+):
+    from homeassistant.components.camera import async_register_webrtc_provider
+    from homeassistant.components.stream.const import ATTR_STREAMS
+
+    entry, camera, raw = oven_camera
+    camera_id = camera.entity_id
+    assert hass.states.get(camera_id).state == "unavailable"
+    assert await camera.async_create_stream() is None
+    assert not _requests(cloud, "GET", "/device/i9/live")
+
+    raw.update(_oven_state(6))
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get(camera_id).state == "idle"
+    remove_provider = async_register_webrtc_provider(
+        hass, Mock(async_is_supported=lambda source: False)
+    )
+    await hass.async_block_till_done()
+    remove_provider()
+    assert not _requests(cloud, "GET", "/device/i9/live")
+
+    cloud.get(LIVE_URL, payload=response({"liveUrl": VIDEO_SOURCE}))
+    stream = await camera.async_create_stream()
+    assert stream is not None and stream.source == VIDEO_SOURCE
+    assert len(_requests(cloud, "GET", "/device/i9/live")) == 1
+
+    preferences = stream.dynamic_stream_settings
+    preferences.preload_stream = True
+    stop_worker = AsyncMock()
+    monkeypatch.setattr(stream, "_stop", stop_worker)
+    raw.update(_oven_state(8))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(camera_id).state == "unavailable"
+    assert camera.stream is None and preferences.preload_stream is True
+    assert stream not in hass.data["stream"][ATTR_STREAMS] and stream.source == ""
+    stop_worker.assert_awaited_once()
+
+
+@pytest.mark.parametrize("stop_reason", ["ended", "refreshed", "unloaded"])
+async def test_camera_discards_a_source_returned_after_the_bake_or_entry_ends(
+    hass, cloud, oven_camera, stop_reason
+):
+    from homeassistant.components.stream.const import ATTR_STREAMS
+
+    entry, camera, raw = oven_camera
+    opening = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def delayed_stream():
+        opening.set()
+        await resume.wait()
+        return response({"liveUrl": VIDEO_SOURCE})
+
+    raw.update(_oven_state(6))
+    await entry.runtime_data.async_refresh()
+    cloud.get(LIVE_URL, payload=delayed_stream)
+    opening_stream = asyncio.create_task(camera.async_create_stream())
+    async with asyncio.timeout(5):
+        try:
+            await opening.wait()
+            if stop_reason == "unloaded":
+                assert await hass.config_entries.async_unload(entry.entry_id)
+            else:
+                raw.update(_oven_state(8))
+                if stop_reason == "refreshed":
+                    await entry.runtime_data.async_refresh()
+        finally:
+            resume.set()
+        assert await opening_stream is None
+    assert camera.stream is None
+    assert not hass.data["stream"][ATTR_STREAMS]
+
+
+@pytest.mark.parametrize("budget_exhausted", [False, True])
+async def test_camera_rechecks_the_bake_within_a_bounded_source_timeout(
+    cloud, monkeypatch, oven_camera, budget_exhausted
+):
+    from homeassistant.components.camera import Camera
+
+    from custom_components.hauswirt import camera as hauswirt_camera
+
+    entry, camera, raw = oven_camera
+    raw.update(_oven_state(6))
+    await entry.runtime_data.async_refresh()
+    cloud.clear()
+    detail_url = f"{BASE_URL}/device/i9"
+
+    async def confirm_baking():
+        await asyncio.sleep(0.02)
+        return response(raw)
+
+    cloud.get(detail_url, payload=lambda: response(raw))
+    cloud.get(LIVE_URL, payload=response({"liveUrl": VIDEO_SOURCE}))
+    cloud.get(detail_url, payload=confirm_baking)
+    monkeypatch.setattr(
+        f"{Camera.async_create_stream.__module__}.CAMERA_STREAM_SOURCE_TIMEOUT", 0.001
+    )
+    if budget_exhausted:
+        monkeypatch.setattr(
+            hauswirt_camera, "_LIVE_SOURCE_TIMEOUT", 0.001, raising=False
+        )
+
+    stream = await camera.async_create_stream()
+    assert len(_requests(cloud, "GET", "/device/i9")) == 2
+    assert (stream is None) is budget_exhausted
+
+
+async def test_unloading_oven_waits_for_an_already_detached_stream(
+    hass, cloud, monkeypatch, oven_camera
+):
+    from homeassistant.components.stream.const import ATTR_STREAMS
+
+    entry, camera, raw = oven_camera
+    raw.update(_oven_state(6))
+    await entry.runtime_data.async_refresh()
+    cloud.get(LIVE_URL, payload=response({"liveUrl": VIDEO_SOURCE}))
+    stream = await camera.async_create_stream()
+    stopping = asyncio.Event()
+    resume = asyncio.Event()
+    stopped = asyncio.Event()
+    removing = asyncio.Event()
+    remove_camera = camera.async_will_remove_from_hass
+
+    async def remove():
+        removing.set()
+        await remove_camera()
+        assert stopped.is_set()
+
+    async def stop_worker():
+        stopping.set()
+        await resume.wait()
+        stopped.set()
+
+    monkeypatch.setattr(camera, "async_will_remove_from_hass", remove)
+    monkeypatch.setattr(stream, "_stop", stop_worker)
+    raw.update(_oven_state(8))
+    await entry.runtime_data.async_refresh()
+    async with asyncio.timeout(5):
+        try:
+            await stopping.wait()
+            unload = asyncio.create_task(
+                hass.config_entries.async_unload(entry.entry_id)
+            )
+            await removing.wait()
+            assert camera.stream is None
+        finally:
+            resume.set()
+        assert await unload
+    assert stream not in hass.data["stream"][ATTR_STREAMS] and stream.source == ""
+
+
+async def test_disabling_camera_with_a_queued_request_never_opens_the_vendor_stream(
+    hass, cloud, monkeypatch, oven_camera
+):
+    entry, camera, raw = oven_camera
+    raw.update(_oven_state(6))
+    await entry.runtime_data.async_refresh()
+    cloud.clear()
+    reading = asyncio.Event()
+    requesting = asyncio.Event()
+    removed = asyncio.Event()
+    resume = asyncio.Event()
+    remove_camera = camera.async_will_remove_from_hass
+
+    async def delayed_reading():
+        reading.set()
+        await resume.wait()
+        return response(raw)
+
+    async def open_stream():
+        requesting.set()
+        return await camera.async_create_stream()
+
+    async def remove():
+        await remove_camera()
+        removed.set()
+
+    monkeypatch.setattr(camera, "async_will_remove_from_hass", remove)
+    cloud.get(f"{BASE_URL}/device/i9", payload=delayed_reading)
+    cloud.get(f"{BASE_URL}/device/i9", payload=lambda: response(raw), repeat=True)
+    cloud.get(LIVE_URL, payload=response({"liveUrl": VIDEO_SOURCE}))
+    async with asyncio.timeout(5):
+        refresh = asyncio.create_task(entry.runtime_data.async_refresh())
+        try:
+            await reading.wait()
+            video = asyncio.create_task(open_stream())
+            await requesting.wait()
+            entity_registry.async_get(hass).async_update_entity(
+                camera.entity_id, disabled_by=entity_registry.RegistryEntryDisabler.USER
+            )
+            await removed.wait()
+        finally:
+            resume.set()
+        await refresh
+        assert await video is None
+    assert not _requests(cloud, "GET", "/device/i9/live")
+
+
+async def test_hls_viewer_passes_the_signed_url_to_the_decoder_and_redacts_logs(
+    hass, cloud, monkeypatch, oven_camera, caplog
+):
+    from homeassistant.components.camera import async_request_stream
+    from homeassistant.components.stream import redact_credentials
+    from homeassistant.components.stream.exceptions import StreamWorkerError
+
+    entry, camera, raw = oven_camera
+    raw.update(_oven_state(6))
+    await entry.runtime_data.async_refresh()
+    cloud.get(LIVE_URL, payload=response({"liveUrl": VIDEO_SOURCE}))
+    decoder_called = asyncio.Event()
+    sources = []
+
+    def decode(source, _options, _settings, _state, _converter, quit_event):
+        sources.append(source)
+        quit_event.set()
+        hass.loop.call_soon_threadsafe(decoder_called.set)
+        raise StreamWorkerError(f"Fixture open error ({redact_credentials(source)})")
+
+    monkeypatch.setattr("homeassistant.components.stream.worker.stream_worker", decode)
+    logger = f"homeassistant.components.stream.stream.{camera.entity_id}"
+    caplog.set_level(logging.DEBUG, logger=logger)
+    url = await async_request_stream(hass, camera.entity_id, "hls")
+    assert url.startswith("/api/hls/")
+    async with asyncio.timeout(5):
+        await decoder_called.wait()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    log_text = [
+        record.getMessage() for record in caplog.records if record.name == logger
+    ]
+    assert sources == [VIDEO_SOURCE]
+    assert any("Started stream:" in message for message in log_text)
+    assert any("Error from stream worker:" in message for message in log_text)
+    assert all("fixture-only" not in message for message in log_text)
