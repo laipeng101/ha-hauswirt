@@ -1,0 +1,746 @@
+{
+  "title": "Hauswirt",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to Hauswirt",
+        "description": "Enter the mainland China mobile number used in the Hauswirt app. Pair devices in the app first.",
+        "data": {
+          "phone": "Mobile number"
+        }
+      },
+      "code": {
+        "title": "Verify the SMS code",
+        "description": "Enter the four-digit code sent to the number ending in {phone_last4}.",
+        "data": {
+          "code": "SMS code",
+          "resend": "Send a new code"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "Continue to send a new code to the number ending in {phone_last4}."
+      }
+    },
+    "abort": {
+      "already_configured": "This account is already configured.",
+      "no_supported_devices": "The account has no supported paired device.",
+      "reauth_successful": "The Hauswirt session was renewed.",
+      "wrong_account": "This code signed in to a different account.",
+      "already_in_progress": "This account is being configured."
+    },
+    "error": {
+      "invalid_phone": "Enter a valid mainland China mobile number.",
+      "invalid_code": "Enter the current four-digit code.",
+      "login_in_progress": "Code verification is already in progress.",
+      "sms_rejected": "Hauswirt could not send a code.",
+      "sms_cooldown": "Wait at least one minute before requesting another code.",
+      "cannot_connect": "The Hauswirt cloud could not be reached or returned an invalid response."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Hauswirt options",
+        "data": {
+          "allow_heating": "Allow actions that can heat the appliance"
+        },
+        "data_description": {
+          "allow_heating": "Enables explicit start, resume, temperature changes and supported schedules."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "unsupported_action": {
+      "message": "This model does not support the requested action."
+    },
+    "heating_disabled": {
+      "message": "Enable remote heating in the Hauswirt integration options first."
+    },
+    "invalid_state": {
+      "message": "The appliance has not reported a state that permits this action."
+    },
+    "active_fault": {
+      "message": "The appliance reported a fault."
+    },
+    "transition_pending": {
+      "message": "Wait for the appliance to report the result of its previous command."
+    },
+    "invalid_parameters": {
+      "message": "The values are outside the limits for this model or program."
+    },
+    "invalid_recipe": {
+      "message": "The recipe program could not be validated for this device."
+    },
+    "authentication_expired": {
+      "message": "Sign in to the Hauswirt account again."
+    },
+    "cloud_rejected": {
+      "message": "The Hauswirt cloud rejected or rate-limited the request."
+    },
+    "cloud_unavailable": {
+      "message": "The Hauswirt cloud could not be reached or returned an invalid response."
+    },
+    "command_unconfirmed": {
+      "message": "The delivery result is unknown. Check the appliance before sending another command."
+    },
+    "entry_unavailable": {
+      "message": "Hauswirt is not loaded. Check the integration in Devices & services."
+    },
+    "skip_preheat_uses_current_program": {
+      "message": "i9 uses the active program when skipping preheat. Clear the duration and temperature fields."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "americano_double_espresso_ml": {
+        "name": "Double Americano espresso volume"
+      },
+      "americano_double_water_ml": {
+        "name": "Double Americano water volume"
+      },
+      "americano_single_espresso_ml": {
+        "name": "Single Americano espresso volume"
+      },
+      "americano_single_water_ml": {
+        "name": "Single Americano water volume"
+      },
+      "back_temperature": {
+        "name": "Rear target temperature"
+      },
+      "bottom_temperature": {
+        "name": "Bottom target temperature"
+      },
+      "coffee_boiler_status": {
+        "name": "Coffee boiler state",
+        "state": {
+          "off": "Off",
+          "heating": "Heating",
+          "ready": "Ready"
+        }
+      },
+      "coffee_count": {
+        "name": "Coffee count"
+      },
+      "coffee_temperature": {
+        "name": "Coffee target temperature"
+      },
+      "coffee_temperature_level": {
+        "name": "Coffee temperature level"
+      },
+      "crust": {
+        "name": "Crust color",
+        "state": {
+          "standard": "Standard",
+          "dark": "Dark",
+          "light": "Light",
+          "none": "None"
+        }
+      },
+      "espresso_double_ml": {
+        "name": "Double espresso volume"
+      },
+      "espresso_single_ml": {
+        "name": "Single espresso volume"
+      },
+      "extensions_remaining": {
+        "name": "Extensions remaining"
+      },
+      "grind_double_seconds": {
+        "name": "Double grind time"
+      },
+      "grind_single_seconds": {
+        "name": "Single grind time"
+      },
+      "grinder_status": {
+        "name": "Grinder state",
+        "state": {
+          "standby": "Standby",
+          "running": "Running",
+          "paused": "Paused",
+          "bean_hopper_missing": "Bean hopper missing",
+          "motor_jammed": "Motor jammed",
+          "finished": "Finished"
+        }
+      },
+      "hot_water_ml": {
+        "name": "Hot water volume"
+      },
+      "ingredients": {
+        "name": "Ingredient dispensing mode",
+        "state": {
+          "none": "None",
+          "manual": "Manual",
+          "automatic": "Automatic"
+        }
+      },
+      "milk_target_temperature": {
+        "name": "Milk target temperature"
+      },
+      "power_off_schedule_days_mask": {
+        "name": "Power off schedule weekday mask"
+      },
+      "power_off_schedule_repeat": {
+        "name": "Power off schedule repeat",
+        "state": {
+          "daily": "Daily",
+          "weekdays": "Weekdays",
+          "weekends": "Weekends",
+          "custom": "Custom",
+          "not_set": "Not set"
+        }
+      },
+      "power_off_schedule_time": {
+        "name": "Power off schedule time"
+      },
+      "power_on_schedule_days_mask": {
+        "name": "Power on schedule weekday mask"
+      },
+      "power_on_schedule_repeat": {
+        "name": "Power on schedule repeat",
+        "state": {
+          "daily": "Daily",
+          "weekdays": "Weekdays",
+          "weekends": "Weekends",
+          "custom": "Custom",
+          "not_set": "Not set"
+        }
+      },
+      "power_on_schedule_time": {
+        "name": "Power on schedule time"
+      },
+      "preheat_schedule_repeat": {
+        "name": "Preheat schedule repeat",
+        "state": {
+          "off": "Off",
+          "once": "Once",
+          "daily": "Daily"
+        }
+      },
+      "preheat_schedule_time": {
+        "name": "Preheat schedule time"
+      },
+      "preinfusion_seconds": {
+        "name": "Preinfusion time"
+      },
+      "preinfusion_wait_seconds": {
+        "name": "Preinfusion wait"
+      },
+      "priority_mode": {
+        "name": "Boiler priority",
+        "state": {
+          "coffee": "Coffee",
+          "steam": "Steam"
+        }
+      },
+      "program": {
+        "name": "Program",
+        "state": {
+          "top_bottom": "Top and bottom heat",
+          "convection": "Convection",
+          "proof": "Proofing",
+          "top": "Top heat",
+          "bottom": "Bottom heat",
+          "chiffon": "Chiffon",
+          "toast": "Toast",
+          "cookies": "Cookies",
+          "dinner_rolls": "Dinner rolls",
+          "chinese_pastry": "Chinese pastry",
+          "artisan_bread": "Artisan bread",
+          "croissants": "Croissants",
+          "dehydrate": "Dehydrate",
+          "air_fry": "Air fry",
+          "defrost": "Defrost"
+        }
+      },
+      "program_id": {
+        "name": "Program ID"
+      },
+      "program_source": {
+        "name": "Program source",
+        "state": {
+          "recipe": "Recipe",
+          "preset": "Preset",
+          "manual": "Manual",
+          "multi_stage": "Multi stage"
+        }
+      },
+      "recipe_name": {
+        "name": "Recipe name"
+      },
+      "remaining": {
+        "name": "Remaining time"
+      },
+      "remaining_time": {
+        "name": "Remaining time"
+      },
+      "sleep_minutes": {
+        "name": "Auto sleep time"
+      },
+      "status": {
+        "name": "Operating state",
+        "state": {
+          "offline": "Offline",
+          "sleeping": "Sleeping",
+          "scheduled": "Scheduled",
+          "keep_warm": "Keep warm",
+          "preheating": "Preheating",
+          "preheated": "Preheated",
+          "baking": "Baking",
+          "paused": "Paused",
+          "finished": "Finished",
+          "standby": "Standby",
+          "fault": "Fault",
+          "keeping_warm": "Keeping warm",
+          "inactive": "Inactive",
+          "disabled": "Disabled",
+          "kneading": "Kneading",
+          "resting": "Resting",
+          "stirring": "Stirring",
+          "proofing": "Proofing",
+          "automatic_dispensing": "Automatic dispensing",
+          "manual_dispensing": "Manual dispensing",
+          "adding_yeast": "Adding yeast",
+          "manual_operation": "Manual operation",
+          "additional_work": "Additional work",
+          "configuring": "Configuring",
+          "operation_error": "Operation error",
+          "preinfusing": "Preinfusing",
+          "extracting": "Extracting",
+          "hot_water": "Hot water",
+          "not_activated": "Not activated",
+          "mixing": "Mixing",
+          "fermenting": "Fermenting",
+          "automatic_addition": "Automatic addition",
+          "manual_addition": "Manual addition",
+          "extended_cycle": "Extended cycle",
+          "preinfusion": "Preinfusion",
+          "dispensing_hot_water": "Dispensing hot water"
+        }
+      },
+      "steam_boiler_status": {
+        "name": "Steam boiler state",
+        "state": {
+          "off": "Off",
+          "heating": "Heating",
+          "ready": "Ready"
+        }
+      },
+      "steam_status": {
+        "name": "Steam state",
+        "state": {
+          "standby": "Standby",
+          "running": "Running",
+          "offline": "Offline",
+          "sleeping": "Sleeping",
+          "off": "Off",
+          "preheating": "Preheating"
+        }
+      },
+      "steam_target_temperature": {
+        "name": "Steam target temperature"
+      },
+      "steam_temperature": {
+        "name": "Measured steam temperature"
+      },
+      "top_temperature": {
+        "name": "Top target temperature"
+      },
+      "work_time": {
+        "name": "Set time"
+      }
+    },
+    "binary_sensor": {
+      "fault": {
+        "name": "Fault"
+      },
+      "ingredient_dispensing": {
+        "name": "Ingredient dispenser"
+      },
+      "manual_operation": {
+        "name": "Manual operation"
+      },
+      "online": {
+        "name": "Connectivity"
+      },
+      "standalone_preheat": {
+        "name": "Standalone preheat"
+      },
+      "yeast_dispensing": {
+        "name": "Yeast dispenser"
+      }
+    },
+    "button": {
+      "finish": {
+        "name": "Acknowledge completion"
+      },
+      "pause": {
+        "name": "Pause program"
+      },
+      "resume": {
+        "name": "Resume program"
+      },
+      "skip_preheat": {
+        "name": "Skip preheat"
+      },
+      "stop": {
+        "name": "Stop program"
+      }
+    },
+    "switch": {
+      "coffee_power": {
+        "name": "Coffee machine power"
+      },
+      "lamp": {
+        "name": "Oven lamp"
+      },
+      "power_off_schedule_enabled": {
+        "name": "Power off schedule"
+      },
+      "power_on_schedule_enabled": {
+        "name": "Power on schedule"
+      },
+      "steam_heater_enabled": {
+        "name": "Steam heating"
+      }
+    },
+    "event": {
+      "program_event": {
+        "name": "Program event",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "preheated": "Preheating completed",
+              "completed": "Program completed"
+            }
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "start_oven_program": {
+      "name": "Start oven program",
+      "description": "Start a program supported by the selected i7 or i9-series oven. You can set the target temperatures and duration.",
+      "fields": {
+        "program": {
+          "name": "Program"
+        },
+        "duration": {
+          "name": "Duration (minutes)"
+        },
+        "top_temperature": {
+          "name": "Top target temperature"
+        },
+        "bottom_temperature": {
+          "name": "Bottom target temperature"
+        },
+        "back_temperature": {
+          "name": "Rear target temperature"
+        }
+      }
+    },
+    "adjust_oven_program": {
+      "name": "Adjust oven program",
+      "description": "Adjust the duration and active heater zones on an i7 or i9-series oven.",
+      "fields": {
+        "duration": {
+          "name": "Duration (minutes)"
+        },
+        "top_temperature": {
+          "name": "Top target temperature"
+        },
+        "bottom_temperature": {
+          "name": "Bottom target temperature"
+        },
+        "back_temperature": {
+          "name": "Rear target temperature"
+        }
+      }
+    },
+    "skip_preheat": {
+      "name": "Skip oven preheat",
+      "description": "Skip preheat on an i7 or i9-series oven. For i7, enter the duration and any target temperatures. For i9, leave those fields empty to use the active program.",
+      "fields": {
+        "duration": {
+          "name": "Duration (minutes)"
+        },
+        "top_temperature": {
+          "name": "Top target temperature"
+        },
+        "bottom_temperature": {
+          "name": "Bottom target temperature"
+        },
+        "back_temperature": {
+          "name": "Rear target temperature"
+        }
+      }
+    },
+    "preheat_oven": {
+      "name": "Preheat oven",
+      "description": "Set the standalone preheat target on an i9-series oven.",
+      "fields": {
+        "temperature": {
+          "name": "Temperature"
+        }
+      }
+    },
+    "extend_oven_program": {
+      "name": "Extend oven baking",
+      "description": "Add a short baking cycle after the i9-series program finishes.",
+      "fields": {
+        "duration": {
+          "name": "Duration (minutes)"
+        },
+        "top_temperature": {
+          "name": "Top target temperature"
+        },
+        "bottom_temperature": {
+          "name": "Bottom target temperature"
+        },
+        "back_temperature": {
+          "name": "Rear target temperature"
+        }
+      }
+    },
+    "start_recipe": {
+      "name": "Start oven recipe",
+      "description": "Start a Hauswirt recipe compatible with the selected i7 or i9-series oven.",
+      "fields": {
+        "recipe_id": {
+          "name": "Recipe ID"
+        }
+      }
+    },
+    "start_multi_program": {
+      "name": "Start saved oven program",
+      "description": "Start a saved multi-stage program assigned to an i9-series oven.",
+      "fields": {
+        "multi_bake_id": {
+          "name": "Saved program ID"
+        }
+      }
+    },
+    "start_bread": {
+      "name": "Start bread maker program",
+      "description": "Start a built-in menu on an A5 or A7 bread maker. Available settings depend on the menu.",
+      "fields": {
+        "menu": {
+          "name": "Menu ID"
+        },
+        "duration": {
+          "name": "Duration (minutes)"
+        },
+        "finish_in": {
+          "name": "Finish in (minutes)",
+          "description": "Minutes from now until completion. Leave Duration empty when setting this field."
+        },
+        "crust": {
+          "name": "Crust color",
+          "description": "0 standard, 1 dark, 2 light."
+        },
+        "ingredients": {
+          "name": "Ingredient dispensing mode",
+          "description": "0 none, 1 manual, 2 automatic."
+        },
+        "gear_level": {
+          "name": "Gear level"
+        }
+      }
+    },
+    "extend_baking": {
+      "name": "Extend bread maker baking",
+      "description": "Extend baking on an A5 or A7 bread maker when the current menu allows it.",
+      "fields": {
+        "duration": {
+          "name": "Duration (minutes)"
+        }
+      }
+    },
+    "start_custom_bread": {
+      "name": "Start saved bread maker program",
+      "description": "Start an A7 custom program assigned to the selected bread maker.",
+      "fields": {
+        "custom_slot": {
+          "name": "Program slot"
+        }
+      }
+    },
+    "set_coffee_settings": {
+      "name": "Set coffee machine parameters",
+      "description": "Set the parameters supported by the selected C5, C9, or C6 Pro coffee machine.",
+      "fields": {
+        "coffee_temperature_level": {
+          "name": "Coffee temperature level"
+        },
+        "coffee_temperature": {
+          "name": "Coffee target temperature"
+        },
+        "steam_target_temperature": {
+          "name": "Steam target temperature"
+        },
+        "grind_single_seconds": {
+          "name": "Single grind time"
+        },
+        "grind_double_seconds": {
+          "name": "Double grind time"
+        },
+        "espresso_single_ml": {
+          "name": "Single espresso volume"
+        },
+        "espresso_double_ml": {
+          "name": "Double espresso volume"
+        },
+        "americano_single_espresso_ml": {
+          "name": "Single Americano espresso volume"
+        },
+        "americano_single_water_ml": {
+          "name": "Single Americano water volume"
+        },
+        "americano_double_espresso_ml": {
+          "name": "Double Americano espresso volume"
+        },
+        "americano_double_water_ml": {
+          "name": "Double Americano water volume"
+        },
+        "preinfusion_seconds": {
+          "name": "Preinfusion time"
+        },
+        "preinfusion_wait_seconds": {
+          "name": "Preinfusion wait"
+        },
+        "hot_water_ml": {
+          "name": "Hot water volume"
+        },
+        "milk_target_temperature": {
+          "name": "Milk target temperature"
+        },
+        "sleep_minutes": {
+          "name": "Auto sleep time"
+        },
+        "priority_mode": {
+          "name": "Boiler priority"
+        }
+      }
+    },
+    "set_coffee_preheat": {
+      "name": "Set C9 preheat schedule",
+      "description": "Set or turn off scheduled preheating on a C9 coffee machine.",
+      "fields": {
+        "repeat": {
+          "name": "Repeat",
+          "description": "For Once or Daily, enter both the hour and the minute."
+        },
+        "hour": {
+          "name": "Hour"
+        },
+        "minute": {
+          "name": "Minute"
+        }
+      }
+    },
+    "set_coffee_power_schedule": {
+      "name": "Set C6 Pro power schedule",
+      "description": "Set the power-on or power-off schedule on a C6 Pro coffee machine.",
+      "fields": {
+        "power": {
+          "name": "Schedule direction"
+        },
+        "repeat": {
+          "name": "Repeat"
+        },
+        "hour": {
+          "name": "Hour"
+        },
+        "minute": {
+          "name": "Minute"
+        },
+        "days_mask": {
+          "name": "Weekday mask",
+          "description": "Required for Custom repeat. Add the values for the selected days, from 1 for Monday to 64 for Sunday."
+        }
+      }
+    },
+    "clear_coffee_power_schedule": {
+      "name": "Clear C6 Pro power schedule",
+      "description": "Remove the selected C6 Pro timer.",
+      "fields": {
+        "power": {
+          "name": "Schedule direction"
+        }
+      }
+    },
+    "list_programs": {
+      "name": "List programs",
+      "description": "List programs for an i7, i9-series, A5, or A7. Target the appliance or its Operating state sensor.",
+      "fields": {
+        "source": {
+          "name": "Program source"
+        },
+        "page": {
+          "name": "Page"
+        }
+      }
+    },
+    "get_baking_history": {
+      "name": "Get baking history",
+      "description": "Read baking history from an i9-series oven. Target the oven or its Operating state sensor.",
+      "fields": {
+        "page": {
+          "name": "Page"
+        }
+      }
+    }
+  },
+  "selector": {
+    "oven_program": {
+      "options": {
+        "top_bottom": "Top and bottom heat",
+        "convection": "Convection",
+        "proof": "Proofing",
+        "top": "Top heat",
+        "bottom": "Bottom heat",
+        "defrost": "Defrost",
+        "chiffon": "Chiffon",
+        "toast": "Toast",
+        "cookies": "Cookies",
+        "dinner_rolls": "Dinner rolls",
+        "chinese_pastry": "Chinese pastry",
+        "artisan_bread": "Artisan bread",
+        "croissants": "Croissants",
+        "dehydrate": "Dehydrate",
+        "air_fry": "Air fry"
+      }
+    },
+    "repeat": {
+      "options": {
+        "off": "Off",
+        "once": "Once",
+        "daily": "Daily",
+        "weekdays": "Weekdays",
+        "weekends": "Weekends",
+        "custom": "Custom"
+      }
+    },
+    "power": {
+      "options": {
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "priority": {
+      "options": {
+        "coffee": "Coffee",
+        "steam": "Steam"
+      }
+    },
+    "program_catalog": {
+      "options": {
+        "built_in": "Built-in programs",
+        "recipes": "Hauswirt recipes",
+        "saved": "Saved programs"
+      }
+    }
+  }
+}

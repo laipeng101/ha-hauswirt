@@ -1,0 +1,11 @@
+.DS_Store
+.venv/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+.coverage
+.env
+.env.*
+*.apk
+*.dex

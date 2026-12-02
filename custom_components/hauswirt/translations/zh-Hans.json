@@ -1,0 +1,746 @@
+{
+  "title": "海氏烘焙",
+  "config": {
+    "step": {
+      "user": {
+        "title": "登录海氏烘焙",
+        "description": "输入海氏烘焙 App 使用的中国大陆手机号。设备需先在 App 内绑定。",
+        "data": {
+          "phone": "手机号"
+        }
+      },
+      "code": {
+        "title": "验证短信验证码",
+        "description": "输入发送到尾号 {phone_last4} 的 4 位验证码。",
+        "data": {
+          "code": "短信验证码",
+          "resend": "重新发送验证码"
+        }
+      },
+      "reauth_confirm": {
+        "title": "重新登录",
+        "description": "继续后将向尾号 {phone_last4} 发送新的验证码。"
+      }
+    },
+    "abort": {
+      "already_configured": "该账号已配置。",
+      "no_supported_devices": "账号没有已绑定的受支持设备。",
+      "reauth_successful": "海氏账号会话已更新。",
+      "wrong_account": "验证码登录了另一个账号。",
+      "already_in_progress": "此账号正在配置。"
+    },
+    "error": {
+      "invalid_phone": "请输入有效的中国大陆手机号。",
+      "invalid_code": "请输入有效的 4 位验证码。",
+      "login_in_progress": "正在验证短信验证码。",
+      "sms_rejected": "海氏云端未能发送验证码。",
+      "sms_cooldown": "请至少等待一分钟后再请求验证码。",
+      "cannot_connect": "无法连接海氏云端，或云端回包格式异常。"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "海氏集成选项",
+        "data": {
+          "allow_heating": "允许可能启动加热的操作"
+        },
+        "data_description": {
+          "allow_heating": "允许显式启动、继续运行、调整加热参数和设置适用的开机定时。"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "unsupported_action": {
+      "message": "该型号不支持此操作。"
+    },
+    "heating_disabled": {
+      "message": "请先在海氏集成选项中启用远程加热。"
+    },
+    "invalid_state": {
+      "message": "设备当前状态不允许此操作。"
+    },
+    "active_fault": {
+      "message": "设备报告故障。"
+    },
+    "transition_pending": {
+      "message": "请等待设备回报上一次指令的结果。"
+    },
+    "invalid_parameters": {
+      "message": "参数超出当前型号或程序允许的范围。"
+    },
+    "invalid_recipe": {
+      "message": "无法核验该食谱是否适用于此设备。"
+    },
+    "authentication_expired": {
+      "message": "请重新登录海氏账号。"
+    },
+    "cloud_rejected": {
+      "message": "海氏云端拒绝了请求或请求过于频繁。"
+    },
+    "cloud_unavailable": {
+      "message": "无法连接海氏云端，或云端回包格式异常。"
+    },
+    "command_unconfirmed": {
+      "message": "指令送达结果未知。请先确认设备状态，再发送指令。"
+    },
+    "entry_unavailable": {
+      "message": "海氏集成尚未加载。请在「设备与服务」中检查该集成。"
+    },
+    "skip_preheat_uses_current_program": {
+      "message": "i9 跳过预热时会沿用当前程序。请清除时长和温区字段。"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "americano_double_espresso_ml": {
+        "name": "双杯美式浓缩量"
+      },
+      "americano_double_water_ml": {
+        "name": "双杯美式水量"
+      },
+      "americano_single_espresso_ml": {
+        "name": "单杯美式浓缩量"
+      },
+      "americano_single_water_ml": {
+        "name": "单杯美式水量"
+      },
+      "back_temperature": {
+        "name": "后管目标温度"
+      },
+      "bottom_temperature": {
+        "name": "下管目标温度"
+      },
+      "coffee_boiler_status": {
+        "name": "咖啡锅炉状态",
+        "state": {
+          "off": "关闭",
+          "heating": "加热中",
+          "ready": "就绪"
+        }
+      },
+      "coffee_count": {
+        "name": "咖啡计数"
+      },
+      "coffee_temperature": {
+        "name": "咖啡目标温度"
+      },
+      "coffee_temperature_level": {
+        "name": "咖啡温度档位"
+      },
+      "crust": {
+        "name": "烤色",
+        "state": {
+          "standard": "标准",
+          "dark": "深",
+          "light": "浅",
+          "none": "无"
+        }
+      },
+      "espresso_double_ml": {
+        "name": "双杯浓缩量"
+      },
+      "espresso_single_ml": {
+        "name": "单杯浓缩量"
+      },
+      "extensions_remaining": {
+        "name": "剩余追加次数"
+      },
+      "grind_double_seconds": {
+        "name": "双杯研磨时间"
+      },
+      "grind_single_seconds": {
+        "name": "单杯研磨时间"
+      },
+      "grinder_status": {
+        "name": "研磨状态",
+        "state": {
+          "standby": "待机",
+          "running": "运行中",
+          "paused": "暂停",
+          "bean_hopper_missing": "豆仓未就位",
+          "motor_jammed": "电机卡住",
+          "finished": "完成"
+        }
+      },
+      "hot_water_ml": {
+        "name": "热水量"
+      },
+      "ingredients": {
+        "name": "投料方式",
+        "state": {
+          "none": "无",
+          "manual": "手动",
+          "automatic": "自动"
+        }
+      },
+      "milk_target_temperature": {
+        "name": "牛奶目标温度"
+      },
+      "power_off_schedule_days_mask": {
+        "name": "预约关机星期掩码"
+      },
+      "power_off_schedule_repeat": {
+        "name": "预约关机重复规则",
+        "state": {
+          "daily": "每天",
+          "weekdays": "工作日",
+          "weekends": "周末",
+          "custom": "自定义",
+          "not_set": "未设置"
+        }
+      },
+      "power_off_schedule_time": {
+        "name": "预约关机时间"
+      },
+      "power_on_schedule_days_mask": {
+        "name": "预约开机星期掩码"
+      },
+      "power_on_schedule_repeat": {
+        "name": "预约开机重复规则",
+        "state": {
+          "daily": "每天",
+          "weekdays": "工作日",
+          "weekends": "周末",
+          "custom": "自定义",
+          "not_set": "未设置"
+        }
+      },
+      "power_on_schedule_time": {
+        "name": "预约开机时间"
+      },
+      "preheat_schedule_repeat": {
+        "name": "预热预约重复规则",
+        "state": {
+          "off": "关闭",
+          "once": "一次",
+          "daily": "每天"
+        }
+      },
+      "preheat_schedule_time": {
+        "name": "预热预约时间"
+      },
+      "preinfusion_seconds": {
+        "name": "预浸泡时间"
+      },
+      "preinfusion_wait_seconds": {
+        "name": "预浸泡等待时间"
+      },
+      "priority_mode": {
+        "name": "加热优先级",
+        "state": {
+          "coffee": "咖啡",
+          "steam": "蒸汽"
+        }
+      },
+      "program": {
+        "name": "程序",
+        "state": {
+          "top_bottom": "上下管",
+          "convection": "风炉",
+          "proof": "发酵",
+          "top": "单上管",
+          "bottom": "单下管",
+          "chiffon": "戚风",
+          "toast": "吐司",
+          "cookies": "饼干",
+          "dinner_rolls": "小餐包",
+          "chinese_pastry": "中式酥",
+          "artisan_bread": "欧包",
+          "croissants": "牛角包",
+          "dehydrate": "果干",
+          "air_fry": "空气炸",
+          "defrost": "解冻"
+        }
+      },
+      "program_id": {
+        "name": "程序编号"
+      },
+      "program_source": {
+        "name": "程序来源",
+        "state": {
+          "recipe": "食谱",
+          "preset": "预设",
+          "manual": "手动",
+          "multi_stage": "多段"
+        }
+      },
+      "recipe_name": {
+        "name": "食谱名称"
+      },
+      "remaining": {
+        "name": "剩余时间"
+      },
+      "remaining_time": {
+        "name": "剩余时间"
+      },
+      "sleep_minutes": {
+        "name": "自动休眠时间"
+      },
+      "status": {
+        "name": "运行状态",
+        "state": {
+          "offline": "离线",
+          "sleeping": "休眠",
+          "scheduled": "预约中",
+          "keep_warm": "保温中",
+          "preheating": "预热中",
+          "preheated": "预热完成",
+          "baking": "运行中",
+          "paused": "暂停",
+          "finished": "完成",
+          "standby": "待机",
+          "fault": "故障",
+          "keeping_warm": "保温中",
+          "inactive": "未激活",
+          "disabled": "已禁用",
+          "kneading": "揉面中",
+          "resting": "静置中",
+          "stirring": "搅拌中",
+          "proofing": "发酵中",
+          "automatic_dispensing": "自动投料",
+          "manual_dispensing": "等待手动投料",
+          "adding_yeast": "投放酵母",
+          "manual_operation": "手动操作中",
+          "additional_work": "追加运行",
+          "configuring": "设置中",
+          "operation_error": "运行异常",
+          "preinfusing": "预浸泡中",
+          "extracting": "萃取中",
+          "hot_water": "出热水",
+          "not_activated": "未激活",
+          "mixing": "搅拌中",
+          "fermenting": "发酵中",
+          "automatic_addition": "自动投料",
+          "manual_addition": "等待手动投料",
+          "extended_cycle": "追加运行",
+          "preinfusion": "预浸泡中",
+          "dispensing_hot_water": "出热水"
+        }
+      },
+      "steam_boiler_status": {
+        "name": "蒸汽锅炉状态",
+        "state": {
+          "off": "关闭",
+          "heating": "加热中",
+          "ready": "就绪"
+        }
+      },
+      "steam_status": {
+        "name": "蒸汽状态",
+        "state": {
+          "standby": "待机",
+          "running": "运行中",
+          "offline": "离线",
+          "sleeping": "休眠",
+          "off": "关闭",
+          "preheating": "预热中"
+        }
+      },
+      "steam_target_temperature": {
+        "name": "蒸汽目标温度"
+      },
+      "steam_temperature": {
+        "name": "实测蒸汽温度"
+      },
+      "top_temperature": {
+        "name": "上管目标温度"
+      },
+      "work_time": {
+        "name": "设定时长"
+      }
+    },
+    "binary_sensor": {
+      "fault": {
+        "name": "故障"
+      },
+      "ingredient_dispensing": {
+        "name": "配料投放"
+      },
+      "manual_operation": {
+        "name": "手动操作"
+      },
+      "online": {
+        "name": "联网状态"
+      },
+      "standalone_preheat": {
+        "name": "单独预热"
+      },
+      "yeast_dispensing": {
+        "name": "酵母投放"
+      }
+    },
+    "button": {
+      "finish": {
+        "name": "确认完成"
+      },
+      "pause": {
+        "name": "暂停程序"
+      },
+      "resume": {
+        "name": "继续程序"
+      },
+      "skip_preheat": {
+        "name": "跳过预热"
+      },
+      "stop": {
+        "name": "停止程序"
+      }
+    },
+    "switch": {
+      "coffee_power": {
+        "name": "咖啡机电源"
+      },
+      "lamp": {
+        "name": "炉灯"
+      },
+      "power_off_schedule_enabled": {
+        "name": "预约关机开关"
+      },
+      "power_on_schedule_enabled": {
+        "name": "预约开机开关"
+      },
+      "steam_heater_enabled": {
+        "name": "蒸汽加热"
+      }
+    },
+    "event": {
+      "program_event": {
+        "name": "程序事件",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "preheated": "预热完成",
+              "completed": "程序完成"
+            }
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "start_oven_program": {
+      "name": "启动烤箱程序",
+      "description": "启动所选 i7 或 i9 系列烤箱支持的程序，可设置目标温度和时长。",
+      "fields": {
+        "program": {
+          "name": "程序"
+        },
+        "duration": {
+          "name": "时长（分钟）"
+        },
+        "top_temperature": {
+          "name": "上管目标温度"
+        },
+        "bottom_temperature": {
+          "name": "下管目标温度"
+        },
+        "back_temperature": {
+          "name": "后管目标温度"
+        }
+      }
+    },
+    "adjust_oven_program": {
+      "name": "调整烤箱程序",
+      "description": "调整 i7 或 i9 系列烤箱当前程序的时长和使用中的温区。",
+      "fields": {
+        "duration": {
+          "name": "时长（分钟）"
+        },
+        "top_temperature": {
+          "name": "上管目标温度"
+        },
+        "bottom_temperature": {
+          "name": "下管目标温度"
+        },
+        "back_temperature": {
+          "name": "后管目标温度"
+        }
+      }
+    },
+    "skip_preheat": {
+      "name": "跳过烤箱预热",
+      "description": "跳过 i7 或 i9 系列烤箱的预热。i7 需填写时长，可填写目标温度。i9 应将这些字段留空，沿用当前程序。",
+      "fields": {
+        "duration": {
+          "name": "时长（分钟）"
+        },
+        "top_temperature": {
+          "name": "上管目标温度"
+        },
+        "bottom_temperature": {
+          "name": "下管目标温度"
+        },
+        "back_temperature": {
+          "name": "后管目标温度"
+        }
+      }
+    },
+    "preheat_oven": {
+      "name": "单独预热",
+      "description": "设置 i9 系列烤箱的单独预热温度。",
+      "fields": {
+        "temperature": {
+          "name": "目标温度"
+        }
+      }
+    },
+    "extend_oven_program": {
+      "name": "追加烤箱烘烤",
+      "description": "在 i9 系列烤箱程序完成后追加烘烤。",
+      "fields": {
+        "duration": {
+          "name": "时长（分钟）"
+        },
+        "top_temperature": {
+          "name": "上管目标温度"
+        },
+        "bottom_temperature": {
+          "name": "下管目标温度"
+        },
+        "back_temperature": {
+          "name": "后管目标温度"
+        }
+      }
+    },
+    "start_recipe": {
+      "name": "启动烤箱食谱",
+      "description": "启动与所选 i7 或 i9 系列烤箱兼容的海氏食谱。",
+      "fields": {
+        "recipe_id": {
+          "name": "食谱 ID"
+        }
+      }
+    },
+    "start_multi_program": {
+      "name": "启动已保存的烤箱程序",
+      "description": "启动目标 i9 系列烤箱已保存的多段程序。",
+      "fields": {
+        "multi_bake_id": {
+          "name": "已保存程序 ID"
+        }
+      }
+    },
+    "start_bread": {
+      "name": "启动面包机程序",
+      "description": "启动 A5 或 A7 面包机的内置菜单。可设置的参数取决于菜单。",
+      "fields": {
+        "menu": {
+          "name": "菜单编号"
+        },
+        "duration": {
+          "name": "时长（分钟）"
+        },
+        "finish_in": {
+          "name": "预计完成时间（分钟）",
+          "description": "从现在到完成的分钟数。填写此项时请将时长留空。"
+        },
+        "crust": {
+          "name": "烤色",
+          "description": "0 为标准，1 为深，2 为浅。"
+        },
+        "ingredients": {
+          "name": "投料方式",
+          "description": "0 为无，1 为手动，2 为自动。"
+        },
+        "gear_level": {
+          "name": "档位"
+        }
+      }
+    },
+    "extend_baking": {
+      "name": "追加面包机烘烤",
+      "description": "为 A5 或 A7 面包机当前支持追加烘烤的菜单增加烘烤时间。",
+      "fields": {
+        "duration": {
+          "name": "时长（分钟）"
+        }
+      }
+    },
+    "start_custom_bread": {
+      "name": "启动已保存的面包机程序",
+      "description": "启动目标 A7 面包机已保存的自定义程序。",
+      "fields": {
+        "custom_slot": {
+          "name": "自定义程序槽位"
+        }
+      }
+    },
+    "set_coffee_settings": {
+      "name": "设置咖啡机参数",
+      "description": "调整所选 C5、C9 或 C6 Pro 咖啡机支持的参数。",
+      "fields": {
+        "coffee_temperature_level": {
+          "name": "咖啡温度档位"
+        },
+        "coffee_temperature": {
+          "name": "咖啡目标温度"
+        },
+        "steam_target_temperature": {
+          "name": "蒸汽目标温度"
+        },
+        "grind_single_seconds": {
+          "name": "单杯研磨时间"
+        },
+        "grind_double_seconds": {
+          "name": "双杯研磨时间"
+        },
+        "espresso_single_ml": {
+          "name": "单杯浓缩量"
+        },
+        "espresso_double_ml": {
+          "name": "双杯浓缩量"
+        },
+        "americano_single_espresso_ml": {
+          "name": "单杯美式浓缩量"
+        },
+        "americano_single_water_ml": {
+          "name": "单杯美式水量"
+        },
+        "americano_double_espresso_ml": {
+          "name": "双杯美式浓缩量"
+        },
+        "americano_double_water_ml": {
+          "name": "双杯美式水量"
+        },
+        "preinfusion_seconds": {
+          "name": "预浸泡时间"
+        },
+        "preinfusion_wait_seconds": {
+          "name": "预浸泡等待时间"
+        },
+        "hot_water_ml": {
+          "name": "热水量"
+        },
+        "milk_target_temperature": {
+          "name": "牛奶目标温度"
+        },
+        "sleep_minutes": {
+          "name": "自动休眠时间"
+        },
+        "priority_mode": {
+          "name": "加热优先级"
+        }
+      }
+    },
+    "set_coffee_preheat": {
+      "name": "设置 C9 预热定时",
+      "description": "设置或关闭 C9 咖啡机的定时预热。",
+      "fields": {
+        "repeat": {
+          "name": "重复规则",
+          "description": "选择单次或每天时，请同时填写小时和分钟。"
+        },
+        "hour": {
+          "name": "小时"
+        },
+        "minute": {
+          "name": "分钟"
+        }
+      }
+    },
+    "set_coffee_power_schedule": {
+      "name": "设置 C6 Pro 开关机定时",
+      "description": "设置 C6 Pro 咖啡机的开机或关机定时。",
+      "fields": {
+        "power": {
+          "name": "定时方向"
+        },
+        "repeat": {
+          "name": "重复规则"
+        },
+        "hour": {
+          "name": "小时"
+        },
+        "minute": {
+          "name": "分钟"
+        },
+        "days_mask": {
+          "name": "星期掩码",
+          "description": "自定义重复需要填写此项。将所选星期的数值相加，周一为 1，周日为 64。"
+        }
+      }
+    },
+    "clear_coffee_power_schedule": {
+      "name": "清除 C6 Pro 开关机定时",
+      "description": "移除指定的 C6 Pro 定时。",
+      "fields": {
+        "power": {
+          "name": "定时方向"
+        }
+      }
+    },
+    "list_programs": {
+      "name": "查看程序列表",
+      "description": "查询 i7、i9 系列、A5 或 A7 的程序。请选择设备或其「运行状态」传感器。",
+      "fields": {
+        "source": {
+          "name": "程序来源"
+        },
+        "page": {
+          "name": "页码"
+        }
+      }
+    },
+    "get_baking_history": {
+      "name": "读取烘焙历史",
+      "description": "读取 i9 系列烤箱的烘焙历史。请选择烤箱或其「运行状态」传感器。",
+      "fields": {
+        "page": {
+          "name": "页码"
+        }
+      }
+    }
+  },
+  "selector": {
+    "oven_program": {
+      "options": {
+        "top_bottom": "上下管",
+        "convection": "风炉",
+        "proof": "发酵",
+        "top": "单上管",
+        "bottom": "单下管",
+        "defrost": "解冻",
+        "chiffon": "戚风",
+        "toast": "吐司",
+        "cookies": "饼干",
+        "dinner_rolls": "小餐包",
+        "chinese_pastry": "中式酥",
+        "artisan_bread": "欧包",
+        "croissants": "牛角包",
+        "dehydrate": "果干",
+        "air_fry": "空气炸"
+      }
+    },
+    "repeat": {
+      "options": {
+        "off": "关闭",
+        "once": "一次",
+        "daily": "每天",
+        "weekdays": "工作日",
+        "weekends": "周末",
+        "custom": "自定义"
+      }
+    },
+    "power": {
+      "options": {
+        "on": "开启",
+        "off": "关闭"
+      }
+    },
+    "priority": {
+      "options": {
+        "coffee": "咖啡",
+        "steam": "蒸汽"
+      }
+    },
+    "program_catalog": {
+      "options": {
+        "built_in": "内置程序",
+        "recipes": "海氏食谱",
+        "saved": "已保存程序"
+      }
+    }
+  }
+}

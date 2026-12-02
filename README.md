@@ -1,0 +1,73 @@
+# Hauswirt for Home Assistant
+
+海氏烘焙 Home Assistant 自定义集成。使用 App 账号发现已经绑定的家电，同一账号可以接入多台设备。
+
+当前是本地开发版。协议依据为海氏烘焙 Android 2.8.40，使用模拟云端响应验证 Home Assistant 接入。实际账号、各固件对控制指令的响应及 HTTP 状态刷新时效待实机验证。[App 分发页](https://sj.qq.com/appdetail/com.hauswirt.oven)
+
+## 设备功能
+
+| App 产品 ID | 型号 | 已实现的设备接口 |
+| --- | --- | --- |
+| 5 | i7 联网版 | 状态、目标温区、倒计时、故障、炉灯、5 种手动模式、9 种预设、食谱启动、跳过预热、调整、暂停、继续、停止和完成确认 |
+| 6 | i9 系列 | 8 种程序、单独预热、跳过预热、调整、暂停、继续、停止、完成确认、追加烘烤、食谱、启动已保存的多段程序和烘焙历史。App 的部分页面也将此产品 ID 显示为 i7 Max |
+| 7 | A5 | 27 种菜单、按菜单设置烤色、投料和预约完成时间、暂停、继续、停止、完成确认和追加烘烤 |
+| 65 | A7 | 35 种菜单，增加适用模式的档位和启动已保存的自定义程序 |
+| 9 | C5 | 研磨时长、咖啡温度档位、浓缩和美式杯量、预浸泡、热水量和牛奶目标温度 |
+| 11 | C9 | 萃取和蒸汽状态、温度、预浸泡、待机时间、蒸汽锅炉开关和预热定时 |
+| 85 | C6 Pro | 实测蒸汽温度、锅炉状态、咖啡计数、锅炉优先级、咖啡机电源和独立开关机定时 |
+
+设备由账号 API 返回的产品 ID 决定。设备绑定、固件升级、云端自定义程序编辑以及 i9 历史视频导出继续在海氏 App 内进行。三款咖啡机的远程研磨、萃取和取热水入口尚无可确认的 App 命令依据。C6 Pro 关机动作支持 App 明确标为关机的待机状态。
+
+## 安装
+
+最低版本为 Home Assistant 2025.12.0。
+
+- **本地开发**。把本项目的 `custom_components/hauswirt` 目录复制到 Home Assistant 配置目录下的 `custom_components/`，再重启 Home Assistant。
+
+## 配置与控制
+
+1. 先用海氏烘焙 App 绑定设备。在 HA 的 **设置 → 设备与服务 → 添加集成** 中搜索 `Hauswirt`，输入相同的中国大陆手机号及 4 位短信验证码。
+2. 进入对应设备查看状态和传感器。账号会话过期时，HA 会发起重新认证。在 App 绑定或解绑设备后，重新加载集成。新设备会出现，已解绑的设备可以在 HA 的设备页面移除。
+3. 炉灯、停止、完成确认和取消 C9 预热定时可直接使用。在集成选项打开「允许可能启动加热的操作」后，可使用启动、恢复、程序调整和相应定时。面包机的暂停与恢复共用厂商命令，因此也受该选项控制。
+4. 烤箱和面包机的完成事件只在 HA 先看到活跃程序，随后看到完成时发出。重新加载时读到的历史完成状态、离线后首次恢复的完成状态均不触发事件。
+
+程序操作在 **开发者工具 → 动作**、脚本和自动化中使用。选择支持该动作的设备或其「运行状态」实体。HA 的目标选择器也可能列出其他枚举传感器。
+
+### 烤箱示例
+
+```yaml
+action: hauswirt.start_oven_program
+target:
+  entity_id: sensor.i7_operating_state
+data:
+  program: top_bottom
+  top_temperature: 170
+  bottom_temperature: 165
+  duration: 25
+```
+
+温度单位为摄氏度，程序动作中的时长单位为分钟，烤箱剩余时间传感器使用秒。调整时需要指定时长，未指定的目标温度从当前状态读取。i7 跳过预热时需要填写时长。i9 跳过预热会沿用正在预热的程序，时长和温区字段应留空。食谱模式需要设备上报当前烘焙记录编号。
+
+### 查程序和历史
+
+运行 `hauswirt.list_programs` 可获取可用程序和 ID。返回结果按实体组织。在脚本或自动化中调用 `hauswirt.list_programs` 或 `hauswirt.get_baking_history` 时，须填写 `response_variable`。
+
+- `source: built_in` 列出目标烤箱的模式或面包机的菜单。启动烤箱时填入返回的 `program`。启动面包机时将返回的 `id` 填入 `hauswirt.start_bread` 的 `menu`。
+- `source: recipes` 列出 i7 和 i9 系列烤箱的食谱。将返回的 `id` 填入 `hauswirt.start_recipe` 的 `recipe_id`。
+- `source: saved` 列出 i9 系列和 A7 保存的程序。i9 系列将 `id` 填入 `hauswirt.start_multi_program` 的 `multi_bake_id`。A7 将 `slot` 填入 `hauswirt.start_custom_bread` 的 `custom_slot`。
+- `hauswirt.get_baking_history` 支持 i9 系列，可指定页码。
+
+## 开发与验证
+
+```sh
+uv sync --locked --group test
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv run --no-sync pytest
+```
+
+测试依赖按 Python 版本选择 HA Core 2025.12.0（Python 3.13）和 2026.11.3（Python 3.14.2 或更高的补丁版本）。Python 3.13 的部分上游依赖在 macOS 上需要从源码编译。
+
+App 使用 HTTPS 状态快照和 MQTT 推送。本集成每 30 秒读取 HTTPS 状态，收到控制响应后请求刷新。云端接收指令与设备实际执行是两个阶段。若 HA 一直显示转换待确认，例如设备始终回报蒸汽锅炉关闭，先在 App 或实机确认状态，再重新加载集成。实际轮询能否及时观察到短暂状态仍需联调。诊断输出只包含产品 ID、状态和故障码。
+
+本项目是独立实现，与 Hauswirt 无隶属关系。

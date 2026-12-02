@@ -1,0 +1,19 @@
+"""Integration constants."""
+
+from datetime import timedelta
+
+from homeassistant.const import Platform
+
+DOMAIN = "hauswirt"
+CONF_ALLOW_HEATING = "allow_heating"
+CONF_PHONE = "phone"
+CONF_USER_ID = "user_id"
+MANUFACTURER = "Hauswirt"
+UPDATE_INTERVAL = timedelta(seconds=30)
+PLATFORMS = (
+    Platform.SENSOR,
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.SWITCH,
+    Platform.EVENT,
+)

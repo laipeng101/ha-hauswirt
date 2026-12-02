@@ -1,0 +1,494 @@
+start_oven_program:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    program:
+      selector:
+        select:
+          options:
+          - top_bottom
+          - convection
+          - proof
+          - top
+          - bottom
+          - defrost
+          - chiffon
+          - toast
+          - cookies
+          - dinner_rolls
+          - chinese_pastry
+          - artisan_bread
+          - croissants
+          - dehydrate
+          - air_fry
+          translation_key: oven_program
+      required: true
+    duration: &id004
+      selector:
+        number:
+          min: 1
+          max: 900
+          step: 1
+          mode: box
+          unit_of_measurement: min
+    top_temperature: &id001
+      selector:
+        number:
+          min: 28
+          max: 230
+          step: 1
+          mode: box
+          unit_of_measurement: °C
+    bottom_temperature: &id002
+      selector:
+        number:
+          min: 28
+          max: 230
+          step: 1
+          mode: box
+          unit_of_measurement: °C
+    back_temperature: &id003
+      selector:
+        number:
+          min: 28
+          max: 230
+          step: 1
+          mode: box
+          unit_of_measurement: °C
+adjust_oven_program:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    duration:
+      selector:
+        number:
+          min: 1
+          max: 900
+          step: 1
+          mode: box
+          unit_of_measurement: min
+      required: true
+    top_temperature: *id001
+    bottom_temperature: *id002
+    back_temperature: *id003
+skip_preheat:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    duration: *id004
+    top_temperature: *id001
+    bottom_temperature: *id002
+    back_temperature: *id003
+preheat_oven:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    temperature:
+      selector:
+        number:
+          min: 60
+          max: 230
+          step: 5
+          mode: box
+          unit_of_measurement: °C
+      required: true
+extend_oven_program:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    duration:
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: box
+          unit_of_measurement: min
+      required: true
+    top_temperature: *id001
+    bottom_temperature: *id002
+    back_temperature: *id003
+start_recipe:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    recipe_id:
+      selector:
+        text:
+      required: true
+start_multi_program:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    multi_bake_id:
+      selector:
+        text:
+      required: true
+start_bread:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    menu:
+      selector:
+        number:
+          min: 1
+          max: 999
+          step: 1
+          mode: box
+      required: true
+    duration:
+      selector:
+        number:
+          min: 1
+          max: 1080
+          step: 1
+          mode: box
+          unit_of_measurement: min
+    finish_in:
+      selector:
+        number:
+          min: 1
+          max: 780
+          step: 1
+          mode: box
+          unit_of_measurement: min
+    crust:
+      selector:
+        number:
+          min: 0
+          max: 2
+          step: 1
+          mode: box
+    ingredients:
+      selector:
+        number:
+          min: 0
+          max: 2
+          step: 1
+          mode: box
+    gear_level:
+      selector:
+        number:
+          min: 1
+          max: 4
+          step: 1
+          mode: box
+extend_baking:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    duration:
+      selector:
+        number:
+          min: 1
+          max: 120
+          step: 1
+          mode: box
+          unit_of_measurement: min
+      required: true
+start_custom_bread:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    custom_slot:
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: box
+      required: true
+set_coffee_settings:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    coffee_temperature_level:
+      selector:
+        number:
+          min: 1
+          max: 4
+          step: 1
+          mode: box
+    coffee_temperature:
+      selector:
+        number:
+          min: 80
+          max: 105
+          step: 1
+          mode: box
+          unit_of_measurement: °C
+    steam_target_temperature:
+      selector:
+        number:
+          min: 110
+          max: 135
+          step: 1
+          mode: box
+          unit_of_measurement: °C
+    grind_single_seconds:
+      selector:
+        number:
+          min: 1
+          max: 30
+          step: 1
+          mode: box
+          unit_of_measurement: s
+    grind_double_seconds:
+      selector:
+        number:
+          min: 1
+          max: 30
+          step: 1
+          mode: box
+          unit_of_measurement: s
+    espresso_single_ml:
+      selector:
+        number:
+          min: 15
+          max: 40
+          step: 1
+          mode: box
+          unit_of_measurement: mL
+    espresso_double_ml:
+      selector:
+        number:
+          min: 30
+          max: 70
+          step: 1
+          mode: box
+          unit_of_measurement: mL
+    americano_single_espresso_ml:
+      selector:
+        number:
+          min: 15
+          max: 40
+          step: 1
+          mode: box
+          unit_of_measurement: mL
+    americano_single_water_ml:
+      selector:
+        number:
+          min: 50
+          max: 200
+          step: 1
+          mode: box
+          unit_of_measurement: mL
+    americano_double_espresso_ml:
+      selector:
+        number:
+          min: 30
+          max: 70
+          step: 1
+          mode: box
+          unit_of_measurement: mL
+    americano_double_water_ml:
+      selector:
+        number:
+          min: 100
+          max: 300
+          step: 1
+          mode: box
+          unit_of_measurement: mL
+    preinfusion_seconds:
+      selector:
+        number:
+          min: 0
+          max: 30
+          step: 1
+          mode: box
+          unit_of_measurement: s
+    preinfusion_wait_seconds:
+      selector:
+        number:
+          min: 0
+          max: 30
+          step: 1
+          mode: box
+          unit_of_measurement: s
+    hot_water_ml:
+      selector:
+        number:
+          min: 100
+          max: 300
+          step: 10
+          mode: box
+          unit_of_measurement: mL
+    milk_target_temperature:
+      selector:
+        number:
+          min: 60
+          max: 80
+          step: 1
+          mode: box
+          unit_of_measurement: °C
+    sleep_minutes:
+      selector:
+        number:
+          min: 0
+          max: 180
+          step: 1
+          mode: box
+          unit_of_measurement: min
+    priority_mode:
+      selector:
+        select:
+          options:
+          - coffee
+          - steam
+          translation_key: priority
+set_coffee_preheat:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    repeat:
+      selector:
+        select:
+          options:
+          - 'off'
+          - once
+          - daily
+          translation_key: repeat
+      required: true
+    hour:
+      selector:
+        number:
+          min: 0
+          max: 23
+          step: 1
+          mode: box
+    minute:
+      selector:
+        number:
+          min: 0
+          max: 59
+          step: 1
+          mode: box
+set_coffee_power_schedule:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    power: &id005
+      selector:
+        select:
+          options:
+          - 'on'
+          - 'off'
+          translation_key: power
+      required: true
+    repeat:
+      selector:
+        select:
+          options:
+          - daily
+          - weekdays
+          - weekends
+          - custom
+          translation_key: repeat
+      required: true
+    hour:
+      selector:
+        number:
+          min: 0
+          max: 23
+          step: 1
+          mode: box
+      required: true
+    minute:
+      selector:
+        number:
+          min: 0
+          max: 59
+          step: 1
+          mode: box
+      required: true
+    days_mask:
+      selector:
+        number:
+          min: 1
+          max: 127
+          step: 1
+          mode: box
+clear_coffee_power_schedule:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    power: *id005
+list_programs:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    source:
+      selector:
+        select:
+          options:
+          - built_in
+          - recipes
+          - saved
+          translation_key: program_catalog
+      required: true
+    page:
+      selector:
+        number:
+          min: 1
+          max: 10000
+          step: 1
+          mode: box
+get_baking_history:
+  target:
+    entity:
+      integration: hauswirt
+      domain: sensor
+      device_class: enum
+  fields:
+    page:
+      selector:
+        number:
+          min: 1
+          max: 10000
+          step: 1
+          mode: box
