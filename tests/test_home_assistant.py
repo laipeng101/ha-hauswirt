@@ -1005,8 +1005,30 @@ async def test_custom_bread_slot_is_resolved_for_the_target(hass, cloud):
     device = _registered_device(hass, "bread")
     cloud.get(
         f"{BASE_URL}/bread/a7/custom/list/bread?deviceId=bread&pageNo=1&pageSize=30",
-        payload=response([{"id": 808, "deviceId": "bread", "code": 37}]),
+        payload=response(
+            [
+                {"id": 505, "deviceId": "different", "code": 37},
+                {"id": 606, "deviceId": None, "code": 37},
+                {"id": 808, "code": 37, "name": "面包"},
+                {"id": 909, "deviceId": "bread", "code": 35, "name": "吐司"},
+            ]
+        ),
+        repeat=True,
     )
+    result = await hass.services.async_call(
+        DOMAIN,
+        "list_programs",
+        {"source": "saved"},
+        target={"device_id": device.id},
+        blocking=True,
+        return_response=True,
+    )
+    assert result[_entity(hass, "sensor", "bread_status")] == {
+        "programs": [
+            {"id": "808", "name": "面包", "slot": 3},
+            {"id": "909", "name": "吐司", "slot": 1},
+        ]
+    }
     cloud.post(f"{BASE_URL}/bread/bread/property/customer/37", payload=response(None))
     await hass.services.async_call(
         DOMAIN,

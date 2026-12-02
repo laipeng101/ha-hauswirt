@@ -18,7 +18,12 @@ from homeassistant.exceptions import (
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import AuthenticationExpired, CloudClient, CloudError, RateLimited, Rejected
-from .bread import BREAD_MENUS, bread_menu_catalog
+from .bread import (
+    BREAD_MENUS,
+    bread_menu_catalog,
+    custom_bread_slot,
+    is_custom_bread_program,
+)
 from .coffee import (
     coffee_statistics_request,
     read_coffee_statistics,
@@ -635,7 +640,7 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                 raise ControlError("invalid_parameters")
             records = await self._async_bread_programs(device)
             for row in records:
-                if as_int(row.get("code")) == 34 + index and (
+                if custom_bread_slot(row.get("code")) == index and (
                     custom_id := as_id(row.get("id"))
                 ):
                     return {**data, "custom_id": custom_id, "custom_program": row}
@@ -669,7 +674,11 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             f"/bread/a7/custom/list/{device.id}",
             {"pageNo": "1", "pageSize": "30", "deviceId": device.id},
         )
-        return [row for row in rows if isinstance(row, dict)]
+        return [
+            row
+            for row in rows
+            if isinstance(row, dict) and is_custom_bread_program(device, row)
+        ]
 
     @asynccontextmanager
     async def _device_query(self, device: Device) -> AsyncIterator[None]:
@@ -753,9 +762,9 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                 "name": as_text(row.get("title")) or as_text(row.get("name")),
             }
             if source == "saved" and device.product_id == 65:
-                if (code := as_int(row.get("code"))) is None or not 35 <= code <= 44:
+                if (slot := custom_bread_slot(row.get("code"))) is None:
                     continue
-                program["slot"] = code - 34
+                program["slot"] = slot
             programs.append(program)
         return {"programs": programs}
 
