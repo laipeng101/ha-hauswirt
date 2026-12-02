@@ -44,6 +44,7 @@ TEMP_FIELDS = {
 }
 OVEN_FIELDS = (
     SensorSpec("remaining", "duration"),
+    SensorSpec("program_duration", "minutes"),
     *(SensorSpec(zone, "temperature") for zone in ZONE_NAMES),
 )
 NO_HISTORY = {"isNeedHistory": "false"}
@@ -151,9 +152,16 @@ def read_oven(data: JsonObject, programs: Mapping[int, Program]) -> Reading:
     remaining = as_int(bake.get("remainingWorkTime"))
     if remaining is None:
         remaining = as_int(data.get("remainingWorkTime"))
+    # The program setting is in minutes. The countdown is in seconds.
+    program_duration = as_int(bake.get("workTime"))
     values = {
         "program": program.key if program else None,
         "remaining": remaining if remaining is not None and remaining >= 0 else None,
+        "program_duration": (
+            program_duration
+            if program_duration is not None and program_duration > 0
+            else None
+        ),
         "lamp": as_bool(data.get("lampSwitch")),
     }
     for zone, field in TEMP_FIELDS.items():

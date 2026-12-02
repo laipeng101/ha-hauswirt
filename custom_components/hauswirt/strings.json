@@ -44,11 +44,13 @@
         "title": "Hauswirt options",
         "data": {
           "allow_heating": "Allow actions that can heat the appliance",
-          "enable_camera": "Enable i9 oven live view"
+          "enable_camera": "Enable i9 oven live view",
+          "camera_resolution": "i9 live resolution"
         },
         "data_description": {
           "allow_heating": "Enables explicit start, resume, temperature changes and supported schedules.",
-          "enable_camera": "Requests the vendor's RTMP video source when the i9 camera is opened during baking."
+          "enable_camera": "Requests the vendor's RTMP video source when the i9 camera is opened during baking.",
+          "camera_resolution": "Select the resolution requested when opening the i9 oven camera."
         }
       }
     }
@@ -255,6 +257,9 @@
           "air_fry": "Air fry",
           "defrost": "Defrost"
         }
+      },
+      "program_duration": {
+        "name": "Program target duration"
       },
       "program_id": {
         "name": "Program ID"

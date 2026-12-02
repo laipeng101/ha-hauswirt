@@ -28,6 +28,7 @@ from yarl import URL
 from custom_components.hauswirt.api import BASE_URL
 from custom_components.hauswirt.const import (
     CONF_ALLOW_HEATING,
+    CONF_CAMERA_RESOLUTION,
     CONF_ENABLE_CAMERA,
     DOMAIN,
 )
@@ -139,6 +140,7 @@ def _oven_state(status):
             "bakeMode": 1,
             "topTemperature": 180,
             "downTemperature": 175,
+            "workTime": 24,
             "remainingWorkTime": 300,
         },
     }
@@ -252,6 +254,13 @@ async def test_discovers_all_app_models_through_sms(hass, cloud):
             == TOKEN
         )
     assert not hass.services.has_service("camera", "turn_on")
+    for device in ("i7", "i9"):
+        duration = hass.states.get(
+            _entity(hass, "sensor", f"{device}_program_duration")
+        )
+        assert duration.state == "24"
+        assert duration.attributes["unit_of_measurement"] == "min"
+    assert _entity(hass, "number", "i7_program_duration") is None
 
     dump = await async_get_config_entry_diagnostics(hass, entry)
     assert len(dump["devices"]) == len(rows)
@@ -1630,7 +1639,7 @@ async def test_old_account_poll_cannot_restart_reauth_after_reload(hass, cloud):
 
 
 @pytest.fixture
-async def oven_camera(hass, cloud, monkeypatch, unused_tcp_port):
+async def oven_camera(hass, cloud, monkeypatch, unused_tcp_port, request):
     from homeassistant.components.camera import get_camera_from_entity_id
 
     hass.auth = await auth_manager_from_config(hass, [], [])
@@ -1649,9 +1658,13 @@ async def oven_camera(hass, cloud, monkeypatch, unused_tcp_port):
     entry = _entry(await _login(hass))
     assert _entity(hass, "camera", "i9_oven_camera") is None
     options = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(
-        options["flow_id"], {CONF_ENABLE_CAMERA: True, CONF_ALLOW_HEATING: False}
+    changes = {CONF_ENABLE_CAMERA: True, CONF_ALLOW_HEATING: False}
+    if resolution := getattr(request, "param", None):
+        changes[CONF_CAMERA_RESOLUTION] = resolution
+    result = await hass.config_entries.options.async_configure(
+        options["flow_id"], changes
     )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     camera_id = _entity(hass, "camera", "i9_oven_camera")
     return entry, get_camera_from_entity_id(hass, camera_id), raw
@@ -1661,8 +1674,13 @@ LIVE_URL = f"{BASE_URL}/device/i9/live?videoResolution=1"
 VIDEO_SOURCE = "rtmp://vendor.example/live/i9?auth_key=fixture-only"
 
 
+@pytest.mark.parametrize(
+    ("oven_camera", "resolution_code"),
+    [(None, 1), ("480p", 3)],
+    indirect=["oven_camera"],
+)
 async def test_oven_video_is_requested_only_on_demand_while_baking(
-    hass, cloud, monkeypatch, oven_camera
+    hass, cloud, monkeypatch, oven_camera, resolution_code
 ):
     from homeassistant.components.camera import async_register_webrtc_provider
     from homeassistant.components.stream.const import ATTR_STREAMS
@@ -1683,7 +1701,10 @@ async def test_oven_video_is_requested_only_on_demand_while_baking(
     remove_provider()
     assert not _requests(cloud, "GET", "/device/i9/live")
 
-    cloud.get(LIVE_URL, payload=response({"liveUrl": VIDEO_SOURCE}))
+    cloud.get(
+        f"{BASE_URL}/device/i9/live?videoResolution={resolution_code}",
+        payload=response({"liveUrl": VIDEO_SOURCE}),
+    )
     stream = await camera.async_create_stream()
     assert stream is not None and stream.source == VIDEO_SOURCE
     assert len(_requests(cloud, "GET", "/device/i9/live")) == 1
@@ -1699,6 +1720,36 @@ async def test_oven_video_is_requested_only_on_demand_while_baking(
     assert camera.stream is None and preferences.preload_stream is True
     assert stream not in hass.data["stream"][ATTR_STREAMS] and stream.source == ""
     stop_worker.assert_awaited_once()
+
+
+async def test_i9_saving_resolution_retires_the_open_stream(hass, cloud, oven_camera):
+    from homeassistant.components.camera import get_camera_from_entity_id
+    from homeassistant.components.stream.const import ATTR_STREAMS
+
+    entry, camera, raw = oven_camera
+    raw.update(_oven_state(6))
+    await entry.runtime_data.async_refresh()
+    cloud.get(LIVE_URL, payload=response({"liveUrl": VIDEO_SOURCE}))
+    opened = await camera.async_create_stream()
+    assert opened is not None
+
+    options = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        options["flow_id"], {**entry.options, CONF_CAMERA_RESOLUTION: "720p"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert opened not in hass.data["stream"][ATTR_STREAMS] and opened.source == ""
+    assert len(_requests(cloud, "GET", "/device/i9/live")) == 1
+
+    cloud.get(
+        f"{BASE_URL}/device/i9/live?videoResolution=2",
+        payload=response({"liveUrl": VIDEO_SOURCE}),
+    )
+    current = get_camera_from_entity_id(hass, camera.entity_id)
+    assert current is not camera
+    assert await current.async_create_stream() is not None
+    assert len(_requests(cloud, "GET", "/device/i9/live")) == 2
 
 
 @pytest.mark.parametrize("stop_reason", ["ended", "refreshed", "unloaded"])

@@ -98,6 +98,8 @@ _HISTORY_FIELDS = {
     "温度": "temperature",
     "时间": "duration_minutes",
 }
+CAMERA_RESOLUTIONS = {"1080p": 1, "720p": 2, "480p": 3}
+DEFAULT_CAMERA_RESOLUTION = "1080p"
 
 
 def _bake_data(reading: Reading) -> JsonObject:
@@ -409,13 +411,15 @@ def read_baking_history(
 
 
 def live_stream_request(
-    device: Device, reading: Reading, resolution: int = 1
+    device: Device,
+    reading: Reading,
+    resolution: int = CAMERA_RESOLUTIONS[DEFAULT_CAMERA_RESOLUTION],
 ) -> tuple[str, dict[str, str]]:
     """Build the on-demand request that opens a live oven camera stream."""
     if (
         device.product_id != 6
         or type(resolution) is not int
-        or resolution not in (1, 2, 3)
+        or resolution not in CAMERA_RESOLUTIONS.values()
     ):
         raise ControlError("invalid_parameters")
     if reading.status != "baking" or reading.online is not True:

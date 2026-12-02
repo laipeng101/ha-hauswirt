@@ -19,7 +19,13 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import AuthenticationExpired, CloudClient, CloudError, RateLimited, Rejected
 from .bread import BREAD_MENUS
 from .coffee import reported_properties_match
-from .const import CONF_ALLOW_HEATING, CONF_ENABLE_CAMERA, DOMAIN, UPDATE_INTERVAL
+from .const import (
+    CONF_ALLOW_HEATING,
+    CONF_CAMERA_RESOLUTION,
+    CONF_ENABLE_CAMERA,
+    DOMAIN,
+    UPDATE_INTERVAL,
+)
 from .device import (
     Control,
     ControlError,
@@ -35,8 +41,9 @@ from .device import (
     as_text,
 )
 from .i7 import PROGRAMS as I7_PROGRAMS
-from .i9 import PROGRAMS as I9_PROGRAMS
 from .i9 import (
+    CAMERA_RESOLUTIONS,
+    DEFAULT_CAMERA_RESOLUTION,
     baking_history_request,
     live_stream_request,
     preheat_cycle,
@@ -44,6 +51,7 @@ from .i9 import (
     read_live_stream,
     skip_preheat_recipe_id,
 )
+from .i9 import PROGRAMS as I9_PROGRAMS
 from .profiles import PROFILES
 
 _LOGGER = logging.getLogger(__name__)
@@ -748,7 +756,12 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                 reading = await self._async_read(device, publish=True)
                 if not permitted():
                     return None
-                path, query = live_stream_request(device, reading)
+                quality = self.config_entry.options.get(
+                    CONF_CAMERA_RESOLUTION, DEFAULT_CAMERA_RESOLUTION
+                )
+                path, query = live_stream_request(
+                    device, reading, CAMERA_RESOLUTIONS[quality]
+                )
             # The live endpoint can stall while other operations update the bake.
             source = await self.client.async_read(path, query)
             async with self._device_locks[device.id]:

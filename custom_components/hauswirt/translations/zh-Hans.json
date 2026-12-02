@@ -44,11 +44,13 @@
         "title": "海氏集成选项",
         "data": {
           "allow_heating": "允许可能启动加热的操作",
-          "enable_camera": "启用 i9 系列炉内直播"
+          "enable_camera": "启用 i9 系列炉内直播",
+          "camera_resolution": "i9 系列直播分辨率"
         },
         "data_description": {
           "allow_heating": "允许显式启动、继续运行、调整加热参数和设置适用的开机定时。",
-          "enable_camera": "在 i9 烘烤期间打开摄像头时，请求厂商 RTMP 视频源。"
+          "enable_camera": "在 i9 烘烤期间打开摄像头时，请求厂商 RTMP 视频源。",
+          "camera_resolution": "打开 i9 系列炉内摄像头时请求的分辨率。"
         }
       }
     }
@@ -255,6 +257,9 @@
           "air_fry": "空气炸",
           "defrost": "解冻"
         }
+      },
+      "program_duration": {
+        "name": "程序设定时长"
       },
       "program_id": {
         "name": "程序编号"

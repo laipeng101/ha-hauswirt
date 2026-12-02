@@ -5,6 +5,7 @@ import pytest
 from custom_components.hauswirt.api import InvalidResponse
 from custom_components.hauswirt.device import ControlError, Device, Reading, Request
 from custom_components.hauswirt.i9 import (
+    CAMERA_RESOLUTIONS,
     PROFILE,
     baking_history_request,
     live_stream_request,
@@ -64,6 +65,18 @@ def test_product_6_program_codes(mode: int, program: str) -> None:
     data = _reading(6, mode=mode)
     assert data.status == "baking"
     assert data.values["program"] == program
+    assert data.values["remaining"] == 780
+
+
+@pytest.mark.parametrize(
+    ("work_time", "duration"),
+    [(30, 30), ("45", 45), (0, None), (-1, None), (None, None)],
+)
+def test_oven_preserves_program_minutes_and_remaining_seconds(
+    work_time: object, duration: int | None
+) -> None:
+    data = _reading(6, workTime=work_time)
+    assert data.values["program_duration"] == duration
     assert data.values["remaining"] == 780
 
 
@@ -290,10 +303,20 @@ def test_history_read_matches_pagination_and_omits_live_cycle_and_media() -> Non
     ]
 
 
-def test_camera_request_is_baking_only_with_vendor_resolution() -> None:
-    assert live_stream_request(OVEN, _reading(6), 2) == (
+@pytest.mark.parametrize(
+    ("quality", "resolution"), [("1080p", "1"), ("720p", "2"), ("480p", "3")]
+)
+def test_camera_request_uses_vendor_resolution(quality: str, resolution: str) -> None:
+    assert live_stream_request(OVEN, _reading(6), CAMERA_RESOLUTIONS[quality]) == (
         "/device/oven-6/live",
-        {"videoResolution": "2"},
+        {"videoResolution": resolution},
+    )
+
+
+def test_camera_request_defaults_to_1080p_and_requires_active_baking() -> None:
+    assert live_stream_request(OVEN, _reading(6)) == (
+        "/device/oven-6/live",
+        {"videoResolution": "1"},
     )
     with pytest.raises(ControlError, match="invalid_state"):
         live_stream_request(OVEN, _reading(7))

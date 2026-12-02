@@ -12,6 +12,9 @@ from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -20,11 +23,13 @@ from homeassistant.helpers.selector import (
 from .api import AuthenticationExpired, CloudClient, CloudError, RateLimited, Rejected
 from .const import (
     CONF_ALLOW_HEATING,
+    CONF_CAMERA_RESOLUTION,
     CONF_ENABLE_CAMERA,
     CONF_PHONE,
     CONF_USER_ID,
     DOMAIN,
 )
+from .i9 import CAMERA_RESOLUTIONS, DEFAULT_CAMERA_RESOLUTION
 from .profiles import PROFILES
 
 _PHONE_SCHEMA = vol.Schema(
@@ -60,7 +65,7 @@ class HauswirtConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
     ) -> config_entries.OptionsFlow:
-        """Open the remote heating options for this account."""
+        """Open the integration options for this account."""
         return HauswirtOptionsFlow()
 
     def _client(self) -> CloudClient:
@@ -185,7 +190,7 @@ class HauswirtConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class HauswirtOptionsFlow(config_entries.OptionsFlowWithReload):
-    """Enable or disable explicit operations that can start heating."""
+    """Configure remote heating and oven video preferences."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -206,6 +211,17 @@ class HauswirtOptionsFlow(config_entries.OptionsFlowWithReload):
                         CONF_ENABLE_CAMERA,
                         default=options.get(CONF_ENABLE_CAMERA, False),
                     ): bool,
+                    vol.Required(
+                        CONF_CAMERA_RESOLUTION,
+                        default=options.get(
+                            CONF_CAMERA_RESOLUTION, DEFAULT_CAMERA_RESOLUTION
+                        ),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(CAMERA_RESOLUTIONS),
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                 }
             ),
         )
