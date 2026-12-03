@@ -16,6 +16,7 @@ from aiohttp import ClientConnectionError
 from homeassistant import bootstrap, loader
 from homeassistant.auth import auth_manager_from_config
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
+from homeassistant.components import frontend
 from homeassistant.config_entries import ConfigEntries, ConfigEntryState
 from homeassistant.const import CONF_UNIT_OF_MEASUREMENT
 from homeassistant.core import Context, HomeAssistant, callback
@@ -36,10 +37,13 @@ from custom_components.hauswirt.api import BASE_URL
 from custom_components.hauswirt.const import (
     CONF_ALLOW_HEATING,
     CONF_CAMERA_RESOLUTION,
+    CONF_DEVICE_HEATING,
     CONF_ENABLE_CAMERA,
+    CONF_I7_HEATING,
     DOMAIN,
 )
 from custom_components.hauswirt.diagnostics import async_get_config_entry_diagnostics
+from custom_components.hauswirt.panel import PANEL_PATH, websocket_device_panel
 
 PHONE = "13800000000"
 CODE = "0042"
@@ -216,6 +220,8 @@ def _observe_states(hass, entity_id):
 
 
 async def test_discovers_all_app_models_through_sms(hass, cloud):
+    hass.config.components.add("frontend")
+    hass.http = SimpleNamespace(async_register_static_paths=AsyncMock())
     rows = [
         (5, "i7", "i7", "device"),
         (6, "i9", "i9", "device"),
@@ -241,6 +247,12 @@ async def test_discovers_all_app_models_through_sms(hass, cloud):
     assert len(entry.runtime_data.devices) == len(rows)
     assert entry.unique_id == "12345"
     assert entry.data["token"] == TOKEN
+    assert PANEL_PATH in hass.data[frontend.DATA_PANELS]
+    (assets,) = hass.http.async_register_static_paths.call_args.args
+    assert [Path(asset.path).name for asset in assets] == [
+        "device-panel.js",
+        "device-controls.js",
+    ]
     assert _requests(cloud, "POST", "/sys/sendSmsCode")[0].kwargs["json"] == {
         "phone": PHONE
     }
@@ -250,7 +262,40 @@ async def test_discovers_all_app_models_through_sms(hass, cloud):
     }
 
     for product, dev, _name, route in rows:
-        assert _registered_device(hass, dev).model_id == str(product)
+        registered = _registered_device(hass, dev)
+        assert registered.model_id == str(product)
+        assert (
+            registered.configuration_url
+            == f"homeassistant://{PANEL_PATH}/{registered.id}"
+        )
+        connection = Mock()
+        connection.user.permissions.check_entity.return_value = True
+        websocket_device_panel(hass, connection, {"id": 1, "device_id": registered.id})
+        _, panel = connection.send_result.call_args.args
+        assert panel["product_id"] == product
+        assert panel["entities"]["sensor"]["status"] == _entity(
+            hass, "sensor", f"{dev}_status"
+        )
+        assert ("heating_protection" in panel["entities"].get("select", {})) == (
+            product != 9
+        )
+        if dev == "i7":
+            assert len(panel["programs"]) == 14
+            proof = next(
+                program for program in panel["programs"] if program["key"] == "proof"
+            )
+            assert proof["zones"] == ("bottom_temperature",)
+            assert proof["duration_options"][11:14] == [120, 150, 180]
+        if dev == "i9":
+            assert len(panel["programs"]) == 8
+            defrost = next(
+                program for program in panel["programs"] if program["key"] == "defrost"
+            )
+            assert defrost["linked_temperatures"]
+        if dev == "c9":
+            assert panel["controls"]["set_coffee_preheat"]["heating_unless"] == {
+                "repeat": "off"
+            }
         assert (
             hass.states.get(_entity(hass, "sensor", f"{dev}_status")).state == "standby"
         )
@@ -276,6 +321,12 @@ async def test_discovers_all_app_models_through_sms(hass, cloud):
     dump = await async_get_config_entry_diagnostics(hass, entry)
     assert len(dump["devices"]) == len(rows)
     assert not any(sensitive in str(dump) for sensitive in (PHONE, TOKEN, "12345"))
+
+    connection = Mock()
+    connection.user.permissions.check_entity.return_value = False
+    websocket_device_panel(hass, connection, {"id": 2, "device_id": registered.id})
+    connection.send_result.assert_not_called()
+    assert connection.send_error.call_args.args[:2] == (2, "unauthorized")
 
 
 @pytest.fixture
@@ -645,12 +696,25 @@ async def test_i7_protection_is_per_device_and_survives_reload(
         )
     entry = _entry(await _login(hass))
     before = entry.runtime_data
+    hass.config_entries.async_update_entry(
+        entry, options={CONF_I7_HEATING: {"oven": True}}
+    )
+    assert before.device_heating_allowed(before.devices[0])
     await _oven_protection(hass, allowed=True, context=heating_admin)
     assert entry.runtime_data is before
     assert not before.heating_allowed
     assert before.device_heating_allowed(before.devices[0])
     assert not before.device_heating_allowed(before.devices[1])
     await _oven_protection(hass, allowed=False)
+    i9_protection = _entity(hass, "select", "i9_heating_protection")
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"option": "allow_heating"},
+            target={"entity_id": i9_protection},
+            blocking=True,
+        )
 
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     await hass.config_entries.options.async_configure(
@@ -661,6 +725,7 @@ async def test_i7_protection_is_per_device_and_survives_reload(
     assert not entry.runtime_data.device_heating_allowed(devices["oven"])
     assert entry.runtime_data.device_heating_allowed(devices["other"])
     assert entry.runtime_data.device_heating_allowed(devices["i9"])
+    assert entry.options[CONF_DEVICE_HEATING] == {"oven": False}
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     assert diagnostics["remote_heating_enabled"] is True
     assert [row["remote_heating_enabled"] for row in diagnostics["devices"]] == [

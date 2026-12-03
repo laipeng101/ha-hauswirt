@@ -12,6 +12,7 @@ from .coordinator import HauswirtConfigEntry, HauswirtCoordinator
 from .device import Device
 from .entity import CoffeeSettingEntity, HauswirtEntity, I7ControlEntity
 from .i7 import PROGRAMS_BY_KEY
+from .profiles import PROFILES
 
 
 async def async_setup_entry(
@@ -34,8 +35,12 @@ async def async_setup_entry(
             I7ProgramSelect,
             I7DurationSelect,
             I7RecipeSelect,
-            I7HeatingProtection,
         )
+    )
+    async_add_entities(
+        HeatingProtection(coordinator, device)
+        for device in coordinator.devices
+        if PROFILES[device.product_id].has_heating_controls
     )
 
 
@@ -105,13 +110,12 @@ class I7DurationSelect(I7ControlEntity, SelectEntity):
 
     @property
     def options(self) -> list[str]:
-        if (program := self.editable_program) is None or not program.segmented:
-            return []
-        return [
-            str(minutes)
-            for minutes in range(program.minimum_duration, program.maximum_duration + 1)
-            if program.duration_valid(minutes)
-        ]
+        program = self.editable_program
+        return (
+            [str(minutes) for minutes in (program.duration_options() or [])]
+            if program
+            else []
+        )
 
     @property
     def current_option(self) -> str | None:
@@ -135,8 +139,8 @@ class I7DurationSelect(I7ControlEntity, SelectEntity):
         self.coordinator.async_update_listeners()
 
 
-class I7HeatingProtection(HauswirtEntity, SelectEntity):
-    """Configure this oven without coupling protection to HA's switch services."""
+class HeatingProtection(HauswirtEntity, SelectEntity):
+    """Protect each device without coupling protection to HA's switch services."""
 
     _PROTECTED = "protected"
     _ALLOW_HEATING = "allow_heating"
@@ -170,7 +174,7 @@ class I7HeatingProtection(HauswirtEntity, SelectEntity):
             )
             if user is None or not user.is_admin:
                 raise Unauthorized(context=context, entity_id=self.entity_id)
-        self.coordinator.async_set_i7_heating(self.device, allowed=allowed)
+        self.coordinator.async_set_device_heating(self.device, allowed=allowed)
 
 
 class I7RecipeSelect(I7ControlEntity, SelectEntity):

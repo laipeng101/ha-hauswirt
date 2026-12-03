@@ -48,7 +48,7 @@
           "camera_resolution": "i9 系列直播分辨率"
         },
         "data_description": {
-          "allow_heating": "设置远程加热的账号默认值。i7 设备页的加热保护可以单独设置。",
+          "allow_heating": "设置远程加热的账号默认值。具备加热操作的设备可以单独设置加热保护。",
           "enable_camera": "在 i9 烘烤期间打开摄像头时，请求厂商 RTMP 视频源。",
           "camera_resolution": "打开 i9 系列炉内摄像头时请求的分辨率。"
         }
@@ -60,7 +60,7 @@
       "message": "该型号不支持此操作。"
     },
     "heating_disabled": {
-      "message": "请先在海氏集成选项中启用远程加热。"
+      "message": "加热保护已开启。请在对应设备页检查「加热保护」设置。"
     },
     "i7_heating_protected": {
       "message": "i7 的加热保护已开启。请在该设备页检查「加热保护」设置。"

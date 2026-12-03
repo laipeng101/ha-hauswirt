@@ -12,6 +12,17 @@ from .oven import OVEN_READY, Program
 from .profiles import PROFILES
 
 
+def device_info(device: Device) -> DeviceInfo:
+    """Identify an appliance consistently in entities and the device registry."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, device.id)},
+        manufacturer=MANUFACTURER,
+        model=device.model,
+        model_id=str(device.product_id),
+        name=device.name,
+    )
+
+
 class HauswirtEntity(CoordinatorEntity[HauswirtCoordinator]):
     """An entity attached to a bound Hauswirt device."""
 
@@ -25,13 +36,7 @@ class HauswirtEntity(CoordinatorEntity[HauswirtCoordinator]):
         self.profile = PROFILES[device.product_id]
         self._attr_translation_key = key
         self._attr_unique_id = f"{device.id}_{key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.id)},
-            manufacturer=MANUFACTURER,
-            model=device.model,
-            model_id=str(device.product_id),
-            name=device.name,
-        )
+        self._attr_device_info = device_info(device)
 
     @property
     def reading(self) -> Reading | None:
@@ -84,6 +89,8 @@ class CoffeeSettingEntity(HauswirtEntity):
 
 class I7ControlEntity(HauswirtEntity):
     """Share the local oven settings between the i7 device-page controls."""
+
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
         self, coordinator: HauswirtCoordinator, device: Device, key: str

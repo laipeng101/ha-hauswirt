@@ -41,6 +41,7 @@ from .coffee import (
 from .const import (
     CONF_ALLOW_HEATING,
     CONF_CAMERA_RESOLUTION,
+    CONF_DEVICE_HEATING,
     CONF_ENABLE_CAMERA,
     CONF_I7_HEATING,
     DOMAIN,
@@ -175,25 +176,29 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         return self.config_entry.options.get(CONF_ALLOW_HEATING, False) is True
 
     def device_heating_allowed(self, device: Device) -> bool:
-        """Keep the existing account default until an i7 has its own setting."""
+        """Prefer the device override, including settings from the i7 preview."""
+        options = self.config_entry.options
+        overrides = as_object(options.get(CONF_DEVICE_HEATING))
+        if device.id in overrides:
+            return overrides[device.id] is True
         if device.product_id == 5:
-            overrides = as_object(self.config_entry.options.get(CONF_I7_HEATING))
-            if device.id in overrides:
-                return overrides[device.id] is True
+            legacy = as_object(options.get(CONF_I7_HEATING))
+            if device.id in legacy:
+                return legacy[device.id] is True
         return self.heating_allowed
 
     @callback
-    def async_set_i7_heating(self, device: Device, allowed: bool) -> None:
+    def async_set_device_heating(self, device: Device, allowed: bool) -> None:
         """Persist the device's protection and refresh controls without a reload."""
         if not self._entry_loaded:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="entry_unavailable"
             )
         options = self.config_entry.options
-        overrides = as_object(options.get(CONF_I7_HEATING))
+        overrides = as_object(options.get(CONF_DEVICE_HEATING))
         self.hass.config_entries.async_update_entry(
             self.config_entry,
-            options={**options, CONF_I7_HEATING: {**overrides, device.id: allowed}},
+            options={**options, CONF_DEVICE_HEATING: {**overrides, device.id: allowed}},
         )
         self.async_update_listeners()
 

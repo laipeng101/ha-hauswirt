@@ -82,6 +82,16 @@ class Program:
             not self.segmented or value % (10 if value <= 120 else 30) == 0
         )
 
+    def duration_options(self) -> list[int] | None:
+        """Return discrete choices for modes with a segmented time scale."""
+        if not self.segmented:
+            return None
+        return [
+            minutes
+            for minutes in range(self.minimum_duration, self.maximum_duration + 1)
+            if self.duration_valid(minutes)
+        ]
+
     def details(
         self,
         params: JsonObject,

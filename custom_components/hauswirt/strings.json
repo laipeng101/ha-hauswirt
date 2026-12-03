@@ -48,7 +48,7 @@
           "camera_resolution": "i9 live resolution"
         },
         "data_description": {
-          "allow_heating": "Sets the account default for remote heating. An i7 can override this setting on its device page.",
+          "allow_heating": "Sets the account default for remote heating. Devices with heating controls can set their own protection.",
           "enable_camera": "Requests the vendor's RTMP video source when the i9 camera is opened during baking.",
           "camera_resolution": "Select the resolution requested when opening the i9 oven camera."
         }
@@ -60,7 +60,7 @@
       "message": "This model does not support the requested action."
     },
     "heating_disabled": {
-      "message": "Enable remote heating in the Hauswirt integration options first."
+      "message": "Heating protection is enabled. Check the heating protection setting on the device page."
     },
     "i7_heating_protected": {
       "message": "Heating protection is enabled for this i7. Check Heating protection on its device page."

@@ -663,8 +663,9 @@ PROFILES = {
             "set_coffee_preheat": Control(
                 _set_preheat,
                 _SETTING_STATES,
-                heating=lambda params: params.get("repeat") != "off",
+                heating=True,
                 button=False,
+                heating_unless={"repeat": "off"},
             ),
             "steam_heater_on": Control(
                 partial(_switch, field="steamState", value=0),

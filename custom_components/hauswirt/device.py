@@ -74,16 +74,21 @@ class Control:
 
     build: Callable[[Device, Reading, JsonObject], Request]
     states: frozenset[str] | None = None
-    heating: bool | Callable[[JsonObject], bool] = False
+    heating: bool = False
     transition: bool = False
     button: bool = True
     transition_key: str | None = None
+    heating_unless: Mapping[str, Value] = field(default_factory=dict)
 
     def requires_heating(self, params: JsonObject | None = None) -> bool:
         """Check whether these parameters can enable a heater."""
-        if callable(self.heating):
-            return self.heating(params or {})
-        return self.heating
+        return self.heating and not (
+            self.heating_unless
+            and params is not None
+            and all(
+                params.get(key) == value for key, value in self.heating_unless.items()
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +115,11 @@ class Profile:
     switches: tuple[SwitchSpec, ...] = ()
     cycle_states: frozenset[str] = frozenset()
     has_faults: bool = False
+
+    @property
+    def has_heating_controls(self) -> bool:
+        """Whether any Home Assistant action on this model needs protection."""
+        return any(control.heating for control in self.controls.values())
 
 
 class ControlError(ValueError):

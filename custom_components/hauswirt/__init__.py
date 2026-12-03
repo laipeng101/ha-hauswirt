@@ -15,14 +15,16 @@ from .actions import async_register_actions
 from .api import Account, CloudClient
 from .const import CONF_USER_ID, DOMAIN, PLATFORMS
 from .coordinator import HauswirtConfigEntry, HauswirtCoordinator
+from .panel import async_link_device_panels, async_setup_panel
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register device actions at integration setup."""
+    """Register device actions and the optional frontend panel."""
     async_register_actions(hass)
+    await async_setup_panel(hass)
     return True
 
 
@@ -39,6 +41,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HauswirtConfigEntry) -> 
         _LOGGER.warning("Unable to load Home Assistant's oven camera dependencies")
         coordinator.camera_enabled = False
     entry.runtime_data = coordinator
+    async_link_device_panels(coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, _entry_platforms(entry))
     return True
 
