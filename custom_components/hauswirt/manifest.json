@@ -1,7 +1,7 @@
 {
   "domain": "hauswirt",
   "name": "Hauswirt",
-  "after_dependencies": ["frontend"],
+  "after_dependencies": ["frontend", "http"],
   "categories": ["appliances_cleaning.cooking"],
   "codeowners": ["@laipeng101"],
   "config_flow": true,
