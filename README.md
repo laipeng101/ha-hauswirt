@@ -1,10 +1,10 @@
 # Hauswirt for Home Assistant
 
-海氏烘焙 Home Assistant 自定义集成。使用 App 账号发现已经绑定的家电，同一账号可以接入多台设备。
+海氏烘焙 Home Assistant 自定义集成。登录仅支持中国大陆手机号，请使用已在海氏烘焙 App 绑定设备的账号。同一账号可以接入多台设备。
 
-首发预览版本为 `0.1.0-beta.1`，协议依据为海氏烘焙 Android 2.8.40。[App 分发页](https://sj.qq.com/appdetail/com.hauswirt.oven)
+协议依据为海氏烘焙 Android 2.8.40。[App 分发页](https://sj.qq.com/appdetail/com.hauswirt.oven)
 
-i7 联网版（产品 ID 5，实机显示为 i7 Pro）已在搭载 Home Assistant Core 2026.11.3 的 Home Assistant OS 上验证短信登录、设备与实体发现、程序与食谱查询、集成重载，以及新版操作页的炉灯开关和回读、14 种内置模式各自的温区与时长输入。加热保护开启时，页面禁用启动。实机加热仍待验证。标为「实验性」的六个型号已通过模拟云端响应验证，待对应型号实机验证。i9 炉内直播也待实机验证。
+首个常规版的实机支持范围是 i7 Pro（i7 联网版，产品 ID 5）。已在 Home Assistant OS（Core 2026.11.3）验证短信登录、设备与实体发现、程序与食谱查询、集成重载、操作页的炉灯开关与回读，以及 14 种内置模式的温区和时长输入。加热保护默认开启，保护开启时页面禁用启动。远程加热仍待实机验证。其余六个型号经模拟云端响应验证，实机支持为实验性。i9 炉内直播也待实机验证。
 
 ## 设备功能
 
@@ -28,8 +28,8 @@ i7 联网版（产品 ID 5，实机显示为 i7 Pro）已在搭载 Home Assistan
 
 仓库地址为 [`https://github.com/laipeng101/ha-hauswirt`](https://github.com/laipeng101/ha-hauswirt)。
 
-- **HACS**。在 **HACS → 自定义仓库** 中添加仓库，类别选「集成」。打开仓库详情，点「下载」，展开「需要其他版本？」（Need a different version?），选择 `0.1.0-beta.1` 后下载。[HACS 自定义仓库](https://www.hacs.xyz/docs/faq/custom_repositories/)
-- **Home Assistant 2026.11 起的 Marketplace**。在 **设置 → Marketplace → 从链接添加** 中输入仓库地址，按提示连接 GitHub。在仓库详情的 **⋮ → 安装其他版本**（Install another version）中选择 `0.1.0-beta.1`。[Marketplace 自定义仓库](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
+- **HACS（Home Assistant 2026.10 及更早版本）**。在 **HACS → 自定义仓库** 中添加仓库，类别选「集成」。如果启用了国家筛选，请选择「中国」或「全部」。打开仓库详情，点「下载」安装默认版本。[HACS 自定义仓库](https://www.hacs.xyz/docs/faq/custom_repositories/)
+- **Home Assistant 2026.11 起的 Marketplace**。在 **设置 → Marketplace → 从链接添加** 中输入仓库地址，按提示连接 GitHub。在仓库详情点「安装」使用默认版本。[Marketplace 自定义仓库](https://www.home-assistant.io/integrations/marketplace/#custom-repositories)
 - **手动安装**。将本项目的 `custom_components/hauswirt` 目录复制到 Home Assistant 配置目录下的 `custom_components/`。
 
 安装或更新后重启 Home Assistant，再按下文配置集成。
@@ -38,7 +38,7 @@ i7 联网版（产品 ID 5，实机显示为 i7 Pro）已在搭载 Home Assistan
 
 ## 配置与控制
 
-1. 先用海氏烘焙 App 绑定设备。在 HA 的 **设置 → 设备与服务 → 添加集成** 中搜索 `Hauswirt`，输入相同的中国大陆手机号及 4 位短信验证码。
+1. 在 HA 的 **设置 → 设备与服务 → 添加集成** 中搜索 `Hauswirt`，输入海氏烘焙 App 账号的手机号，按提示完成短信验证。
 2. 更新或重新加载集成时，HA 继续使用已有配置条目中的海氏会话。会话过期才会发起重新认证。在 App 绑定或解绑设备后，重新加载集成。新设备会出现，已解绑的设备可以在 HA 的设备页面移除。
 3. 在 HA 的 **设置 → 设备与服务 → 设备** 中打开对应设备，从设备信息区选择「访问」进入操作页。炉灯、停止、完成确认和取消 C9 预热定时等操作仍取决于设备当前状态。
 4. 烤箱和面包机的完成事件只在 HA 先看到活跃程序，随后看到完成时发出。重新加载时读到的历史完成状态、离线后首次恢复的完成状态均不触发事件。
