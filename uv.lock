@@ -1531,7 +1531,7 @@ wheels = [
 
 [[package]]
 name = "ha-hauswirt"
-version = "0.1.0"
+version = "0.1.0b1"
 source = { virtual = "." }
 
 [package.dev-dependencies]
