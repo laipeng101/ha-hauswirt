@@ -90,7 +90,7 @@ PROGRAMS = (
 _PROGRAM_BY_ID = {program.id: program for program in PROGRAMS}
 _PROGRAM_BY_KEY = {program.key: program for program in PROGRAMS}
 _SOURCE = {1: "recipe", 2: "preset", 3: "manual", 4: "multi_stage"}
-_PREHEAT = frozenset({"preheating", "preheated"})
+PREHEAT_STATES = frozenset({"preheating", "preheated"})
 _ADJUST = frozenset({"preheating", "baking", "paused"})
 _ACTIVE_BAKE = frozenset({"baking", "paused"})
 _HISTORY_FIELDS = {
@@ -134,7 +134,9 @@ def _read(data: JsonObject) -> Reading:
         values={
             **reading.values,
             "standalone_preheat": (
-                reading.status in _PREHEAT and mode < 0 if mode is not None else None
+                reading.status in PREHEAT_STATES and mode < 0
+                if mode is not None
+                else None
             ),
             "program_source": _SOURCE.get(source) if source is not None else None,
             "recipe_name": as_text(bake.get("recipeName")),
@@ -195,7 +197,7 @@ def _start(device: Device, reading: Reading, params: JsonObject) -> Request:
     program = _PROGRAM_BY_KEY.get(key) if key is not None else None
     if program is None:
         raise ControlError("invalid_parameters")
-    during_preheat = reading.status in _PREHEAT
+    during_preheat = reading.status in PREHEAT_STATES
     if during_preheat and not _standalone_preheat(reading):
         raise ControlError("invalid_state")
     return _async_request(
@@ -462,7 +464,11 @@ PROFILE = Profile(
     ),
     controls={
         "start_oven_program": Control(
-            _start, OVEN_READY | _PREHEAT, heating=True, transition=True, button=False
+            _start,
+            OVEN_READY | PREHEAT_STATES,
+            heating=True,
+            transition=True,
+            button=False,
         ),
         "start_recipe": Control(
             _start_recipe, RECIPE_READY, heating=True, transition=True, button=False
@@ -478,7 +484,9 @@ PROFILE = Profile(
             button=False,
             transition_key=TOP,
         ),
-        "skip_preheat": Control(_skip_preheat, _PREHEAT, heating=True, transition=True),
+        "skip_preheat": Control(
+            _skip_preheat, PREHEAT_STATES, heating=True, transition=True
+        ),
         "adjust_oven_program": Control(_adjust, _ADJUST, heating=True, button=False),
         "extend_oven_program": Control(
             _extend,
@@ -496,7 +504,7 @@ PROFILE = Profile(
             heating=True,
             transition=True,
         ),
-        "stop": Control(_stop, _PREHEAT | _ACTIVE_BAKE),
+        "stop": Control(_stop, PREHEAT_STATES | _ACTIVE_BAKE),
         "finish": Control(_finish, frozenset({"finished"}), transition=True),
     },
     cycle_states=OVEN_CYCLE,

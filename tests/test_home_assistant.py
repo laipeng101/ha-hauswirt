@@ -296,6 +296,9 @@ async def test_discovers_all_app_models_through_sms(hass, cloud):
             assert panel["controls"]["set_coffee_preheat"]["heating_unless"] == {
                 "repeat": "off"
             }
+            assert panel["number_units"]["coffee_temperature"] == "°C"
+        if dev == "c5":
+            assert panel["number_units"]["grind_single_seconds"] == "s"
         assert (
             hass.states.get(_entity(hass, "sensor", f"{dev}_status")).state == "standby"
         )
@@ -679,6 +682,123 @@ async def test_i7_current_program_buttons_recheck_the_setpoints(
     }
 
 
+@pytest.mark.parametrize("product", [5, 6])
+async def test_panel_adjustment_matches_the_reported_oven_cycle(hass, cloud, product):
+    raw = _oven_state(6)
+    raw["bakeParam"].update(bakeType=3, bakeHistoryCode="cycle-a")
+    cloud.get(
+        DEVICE_LIST, payload=response([_device(product, "test", "Oven")]), repeat=True
+    )
+    cloud.get(f"{BASE_URL}/device/test", payload=lambda: response(raw), repeat=True)
+    entry = _entry(await _login(hass))
+    hass.config_entries.async_update_entry(entry, options={CONF_ALLOW_HEATING: True})
+    target = _entity(hass, "sensor", "test_status")
+    initial = hass.states.get(target).attributes["active_program"]
+    assert initial["mode"] == "top_bottom"
+    if product == 5:
+        assert initial["setpoints"]["top_temperature"] == 180
+
+    raw["bakeParam"]["remainingWorkTime"] -= 1
+    await entry.runtime_data.async_refresh()
+    assert hass.states.get(target).attributes["active_program"] == initial
+
+    raw["bakeParam"]["bakeHistoryCode"] = "cycle-b"
+    fields = {"duration": 12, "expected_program_context": initial["context"]}
+    path = "/device/async/test/adjust"
+    with pytest.raises(ServiceValidationError) as blocked:
+        await hass.services.async_call(
+            DOMAIN,
+            "adjust_oven_program",
+            fields,
+            target={"entity_id": target},
+            blocking=True,
+        )
+    assert blocked.value.translation_key == "invalid_state"
+    assert not _requests(cloud, "POST", path)
+
+    latest = hass.states.get(target).attributes["active_program"]
+    assert latest["context"] != initial["context"]
+    history = str(product == 6).lower()
+    cloud.post(f"{BASE_URL}{path}?isNeedHistory={history}", payload=response(None))
+    await hass.services.async_call(
+        DOMAIN,
+        "adjust_oven_program",
+        {**fields, "expected_program_context": latest["context"]},
+        target={"entity_id": target},
+        blocking=True,
+    )
+    [call] = _requests(cloud, "POST", path)
+    assert call.kwargs["json"].get("bakeHistoryCode") == (
+        "cycle-b" if product == 6 else None
+    )
+
+
+@pytest.mark.parametrize(
+    ("product", "menu", "other_menu"), [(7, 701, 702), (65, 702, 703)]
+)
+async def test_panel_extension_matches_the_reported_bread_menu(
+    hass, cloud, product, menu, other_menu
+):
+    raw = {"workState": 8, "menu": menu, "moreNum": 2, "workTime": 120}
+    cloud.get(
+        DEVICE_LIST,
+        payload=response([_device(product, "test", "Bread maker")]),
+        repeat=True,
+    )
+    cloud.get(f"{BASE_URL}/bread/test", payload=lambda: response(raw), repeat=True)
+    entry = _entry(await _login(hass))
+    hass.config_entries.async_update_entry(entry, options={CONF_ALLOW_HEATING: True})
+    target = _entity(hass, "sensor", "test_status")
+    active = hass.states.get(target).attributes["active_program"]
+    assert active["menu"] == menu and active["extensions_remaining"] == 2
+
+    raw["menu"] = other_menu
+    with pytest.raises(ServiceValidationError) as blocked:
+        await hass.services.async_call(
+            DOMAIN,
+            "extend_baking",
+            {"duration": 10, "expected_program_context": active["context"]},
+            target={"entity_id": target},
+            blocking=True,
+        )
+    assert blocked.value.translation_key == "invalid_state"
+    assert not _requests(cloud, "POST", "/bread/test/property")
+    latest = hass.states.get(target).attributes["active_program"]
+    cloud.post(f"{BASE_URL}/bread/test/property", payload=response(None))
+    await hass.services.async_call(
+        DOMAIN,
+        "extend_baking",
+        {"duration": 10, "expected_program_context": latest["context"]},
+        target={"entity_id": target},
+        blocking=True,
+    )
+    [call] = _requests(cloud, "POST", "/bread/test/property")
+    assert call.kwargs["json"]["workTime"] == 10
+
+
+async def test_panel_start_does_not_take_over_a_new_i9_preheat(hass, cloud):
+    raw = _oven_state(9)
+    cloud.get(DEVICE_LIST, payload=response([_device(6, "test", "i9")]), repeat=True)
+    cloud.get(f"{BASE_URL}/device/test", payload=lambda: response(raw), repeat=True)
+    entry = _entry(await _login(hass))
+    hass.config_entries.async_update_entry(entry, options={CONF_ALLOW_HEATING: True})
+    target = _entity(hass, "sensor", "test_status")
+    ready = hass.states.get(target).attributes["ready_context"]
+    raw.update(_oven_state(4))
+    raw["bakeParam"]["bakeMode"] = -1
+    with pytest.raises(ServiceValidationError) as blocked:
+        await hass.services.async_call(
+            DOMAIN,
+            "start_oven_program",
+            {"program": "defrost", "expected_program_context": ready},
+            target={"entity_id": target},
+            blocking=True,
+        )
+    assert blocked.value.translation_key == "invalid_state"
+    assert not _requests(cloud, "POST", "/device/async/test/bakeByManual")
+    assert hass.states.get(target).attributes["active_program"]["standalone"] is True
+
+
 async def test_i7_protection_is_per_device_and_survives_reload(
     hass, cloud, heating_admin
 ):
@@ -715,6 +835,24 @@ async def test_i7_protection_is_per_device_and_survives_reload(
             target={"entity_id": i9_protection},
             blocking=True,
         )
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"option": "allow_heating"},
+        target={"entity_id": i9_protection},
+        blocking=True,
+        context=heating_admin,
+    )
+    assert before.device_heating_allowed(before.devices[2])
+    assert not before.device_heating_allowed(before.devices[0])
+    assert not before.device_heating_allowed(before.devices[1])
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"option": "protected"},
+        target={"entity_id": i9_protection},
+        blocking=True,
+    )
 
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     await hass.config_entries.options.async_configure(
@@ -724,14 +862,14 @@ async def test_i7_protection_is_per_device_and_survives_reload(
     devices = {device.id: device for device in entry.runtime_data.devices}
     assert not entry.runtime_data.device_heating_allowed(devices["oven"])
     assert entry.runtime_data.device_heating_allowed(devices["other"])
-    assert entry.runtime_data.device_heating_allowed(devices["i9"])
-    assert entry.options[CONF_DEVICE_HEATING] == {"oven": False}
+    assert not entry.runtime_data.device_heating_allowed(devices["i9"])
+    assert entry.options[CONF_DEVICE_HEATING] == {"oven": False, "i9": False}
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
     assert diagnostics["remote_heating_enabled"] is True
     assert [row["remote_heating_enabled"] for row in diagnostics["devices"]] == [
         False,
         True,
-        True,
+        False,
     ]
     assert (
         hass.states.get(_entity(hass, "select", "oven_heating_protection")).state
@@ -747,6 +885,16 @@ async def test_i7_protection_is_per_device_and_survives_reload(
         )
     assert blocked.value.translation_key == "i7_heating_protected"
     assert not _requests(cloud, "POST", "/device/async/oven/bakeByManual")
+    with pytest.raises(ServiceValidationError) as blocked:
+        await hass.services.async_call(
+            DOMAIN,
+            "start_oven_program",
+            {"program": "defrost"},
+            target={"device_id": _registered_device(hass, "i9").id},
+            blocking=True,
+        )
+    assert blocked.value.translation_key == "heating_disabled"
+    assert not _requests(cloud, "POST", "/device/async/i9/bakeByManual")
 
 
 @pytest.mark.parametrize(
@@ -1593,7 +1741,8 @@ async def test_factory_recipe_rechecks_state_after_lookup(
     assert call.kwargs["json"]["bakeDetails"][0]["detailParams"][1]["value"] == 15
 
 
-async def test_custom_bread_slot_is_resolved_for_the_target(hass, cloud):
+@pytest.mark.parametrize("from_panel", [False, True])
+async def test_custom_bread_slot_is_resolved_for_the_target(hass, cloud, from_panel):
     cloud.get(DEVICE_LIST, payload=response([_device(65, "bread", "A7")]), repeat=True)
     cloud.get(
         f"{BASE_URL}/bread/bread", payload=response({"workState": 9}), repeat=True
@@ -1627,11 +1776,22 @@ async def test_custom_bread_slot_is_resolved_for_the_target(hass, cloud):
             {"id": "909", "name": "吐司", "slot": 1},
         ]
     }
+    if from_panel:
+        with pytest.raises(ServiceValidationError) as replaced:
+            await hass.services.async_call(
+                DOMAIN,
+                "start_custom_bread",
+                {"custom_slot": 3, "expected_custom_id": "807"},
+                target={"device_id": device.id},
+                blocking=True,
+            )
+        assert replaced.value.translation_key == "invalid_state"
+        assert not _requests(cloud, "POST", "/bread/bread/property/customer/37")
     cloud.post(f"{BASE_URL}/bread/bread/property/customer/37", payload=response(None))
     await hass.services.async_call(
         DOMAIN,
         "start_custom_bread",
-        {"custom_slot": 3},
+        {"custom_slot": 3, **({"expected_custom_id": "808"} if from_panel else {})},
         target={"device_id": device.id},
         blocking=True,
     )
@@ -1723,8 +1883,9 @@ async def test_i9_skip_rejects_overrides_before_recipe_lookup(
     ("change", "allowed"),
     [({}, True), ({"bakeType": 3}, False), ({"bakeHistoryCode": "cycle-2"}, False)],
 )
+@pytest.mark.parametrize("from_panel", [False, True])
 async def test_i9_skip_after_recipe_lookup_targets_the_same_cycle(
-    hass, cloud, preheating_i9, change, allowed
+    hass, cloud, preheating_i9, change, allowed, from_panel
 ):
     device, raw = preheating_i9
     detail = {"id": 57, "title": "饼干", "products": [{"id": 6}]}
@@ -1756,8 +1917,14 @@ async def test_i9_skip_after_recipe_lookup_targets_the_same_cycle(
         f"{BASE_URL}/device/async/i9/bakeByRecipe?preHeatRequest=false&isNeedHistory=true",
         payload=response(None),
     )
+    fields = {}
+    if from_panel:
+        state = hass.states.get(_entity(hass, "sensor", "i9_status"))
+        fields["expected_program_context"] = state.attributes["active_program"][
+            "context"
+        ]
     action = hass.services.async_call(
-        DOMAIN, "skip_preheat", target={"device_id": device.id}, blocking=True
+        DOMAIN, "skip_preheat", fields, target={"device_id": device.id}, blocking=True
     )
     if allowed:
         await action

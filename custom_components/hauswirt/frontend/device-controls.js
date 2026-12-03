@@ -1,7 +1,5 @@
 import { element } from "./device-panel.js";
 
-const ON = ["Turn on", "开启"];
-const OFF = ["Turn off", "关闭"];
 const MINUTES = ["min", "分钟"];
 const LOAD = ["Load", "加载"];
 const COUNTS = {
@@ -63,10 +61,10 @@ function number(name, value, limits, change, attrs = {}) {
   });
 }
 
-function button(ui, label, run, enabled = true, primary = false) {
+function button(ui, label, run, enabled = true, primary = false, safetyKey = null) {
   return element("button", {
     type: "button", className: primary ? "primary" : "secondary",
-    disabled: ui.busy || !ui.hass.connected || !enabled,
+    disabled: (safetyKey ? ui.pending(safetyKey) : ui.busy) || !ui.hass.connected || !enabled,
     onclick: () => Promise.resolve().then(run).catch(() => {}),
   }, ui.t(label));
 }
@@ -100,41 +98,31 @@ function inputNumbers(payload, keys) {
   }));
 }
 
-function entityReady(ui, domain, key) {
-  const entity = ui.state(domain, key);
-  return entity != null && entity.state !== "unavailable";
-}
-
-function callEntity(ui, domain, service, key, data = {}) {
-  return ui.call(domain, service, data, { entity_id: ui.device.entities[domain][key] });
-}
-
-function entityButton(ui, key) {
-  return button(ui, ui.title("button", key), () => callEntity(ui, "button", "press", key),
-    entityReady(ui, "button", key));
+function callEntity(ui, domain, service, key, data = {}, safetyKey = null) {
+  return ui.call(domain, service, data, { entity_id: ui.device.entities[domain][key] }, safetyKey);
 }
 
 function timerSwitch(ui, key, canEnable) {
   const spec = ui.device.switches?.[key];
   if (!spec || !ui.device.entities.switch?.[key]) return null;
   const value = ui.value("switch", key);
-  if (value == null) return null;
-  const turningOn = value === "off";
-  return element("div", { className: "field" },
-    element("span", {}, ui.title("switch", key)),
-    button(ui, turningOn ? ON : OFF,
-      () => callEntity(ui, "switch", turningOn ? "turn_on" : "turn_off", key),
-      (!turningOn || canEnable) && ui.available(turningOn ? spec.on : spec.off)),
-  );
+  const safetyKey = `${key}_disable`;
+  return actions([
+    value === "off" && button(ui, ["Enable saved timer", "启用已保存定时"],
+      () => callEntity(ui, "switch", "turn_on", key), canEnable && ui.available(spec.on)),
+    button(ui, ["Disable timer", "停用定时"],
+      () => callEntity(ui, "switch", "turn_off", key, {}, safetyKey),
+      ui.available(spec.off), false, safetyKey),
+  ]);
 }
 
-function nativeSetting(ui, domain, key, showUnavailable = false) {
+function nativeSetting(ui, domain, key) {
   const state = ui.state(domain, key);
-  if (!state || (state.state === "unavailable" && !showUnavailable)) return null;
+  if (!state) return null;
   const available = state.state !== "unavailable";
+  const reported = available ? state : ui.state("sensor", key);
   const value = available ? ui.value(domain, key) : ui.value("sensor", key);
   const attrs = { disabled: ui.busy || !available || !ui.hass.connected };
-  const explicitSave = ui.device.kind === "coffee";
   const edits = draft(ui, "entitySettings");
   const source = JSON.stringify([value, ui.value("sensor", "status"), ui.value("sensor", "program"),
     state.attributes.min, state.attributes.max, state.attributes.options]);
@@ -148,10 +136,10 @@ function nativeSetting(ui, domain, key, showUnavailable = false) {
     if (edits[key]?.value === input.value) delete edits[key];
     ui.requestRender();
   };
-  const save = explicitSave && button(ui, ["Save", "保存"], () => update(input), !attrs.disabled);
+  const save = button(ui, ["Save", "保存"], () => update(input), !attrs.disabled);
   const changed = (next) => {
     edits[key] = { source, value: next };
-    if (save) save.disabled = attrs.disabled || next === "" || next === value;
+    save.disabled = attrs.disabled || next === "" || next === value;
   };
   let input;
   let label = ui.title(domain, key);
@@ -160,27 +148,21 @@ function nativeSetting(ui, domain, key, showUnavailable = false) {
       option, ui.option(domain, key, option),
     ]);
     if (value == null) options.unshift(["", ui.t(["Select", "请选择"])]);
-    input = choose(key, options, initial, (option) => {
-      changed(option);
-      if (!explicitSave) void update(input).catch(() => {});
-    }, attrs);
+    input = choose(key, options, initial, changed, attrs);
   } else {
-    const { min, max, step, unit_of_measurement: unit } = state.attributes;
+    const { min, max, step } = state.attributes;
+    const unit = reported?.attributes.unit_of_measurement;
+    const converted = unit && unit !== ui.device.number_units?.[key];
     if (unit) label = `${label} (${unit})`;
-    input = number(key, initial, { minimum: min, maximum: max, step }, changed, {
-      ...attrs,
-      onchange: () => {
-        if (!explicitSave) void update(input).catch(() => {});
-      },
-    });
+    // HA converts the range and value, while the number's step stays native.
+    input = number(key, initial, { minimum: min, maximum: max, step: converted ? "any" : step }, changed, attrs);
   }
-  if (!save) return field(label, input);
   save.disabled = attrs.disabled || !input.value || input.value === value;
   save.setAttribute("aria-label", ui.t([`Save ${label}`, `保存${label}`]));
   return element("div", { className: "field" }, field(label, input), save);
 }
 
-function zoneFields(ui, program, values, required = true) {
+function zoneFields(ui, program, values, required = true, defaults = {}) {
   const zones = program.linked_temperatures ? program.zones.slice(0, 1) : program.zones;
   const limits = { minimum: program.min, maximum: program.max, step: program.step };
   return zones.map((key) => {
@@ -188,7 +170,7 @@ function zoneFields(ui, program, values, required = true) {
       ? ui.t(["Upper and lower temperature", "上下管联动温度"])
       : ui.title("sensor", key);
     return field(`${label} (°C)`, number(
-      key, values[key] ?? (required ? program.temperature : ""), limits,
+      key, values[key] ?? defaults[key], limits,
       (value) => setDraft(ui, values, key, value), { required, disabled: ui.busy },
     ));
   });
@@ -205,7 +187,7 @@ function durationField(ui, values, options, limits, defaultValue) {
   return field(label, choose("duration", choices, current, change, attrs));
 }
 
-function ovenManual(ui) {
+function ovenManual(ui, context) {
   const state = draft(ui, "ovenManual");
   const choices = [["", ui.t(["Select a mode", "选择模式"])]];
   choices.push(...ui.device.programs.map((item) => {
@@ -219,63 +201,64 @@ function ovenManual(ui) {
   }, { disabled: ui.busy }));
   if (!program) return group([selector]);
   return form(ui, [
-    selector, ...zoneFields(ui, program, state),
+    selector, ...zoneFields(ui, program, state, true, Object.fromEntries(
+      program.zones.map((zone) => [zone, program.temperature]))),
     durationField(ui, state, program.duration_options,
       { minimum: program.min_duration, maximum: program.max_duration }, program.duration),
   ], ["Start programme", "启动程序"], ui.available("start_oven_program"), (payload) =>
     ui.action("start_oven_program", {
       program: program.key, ...inputNumbers(payload, [...program.zones, "duration"]),
+      ...(context && { expected_program_context: context }),
     }));
 }
 
-function ovenI7Active(ui, status) {
-  const action = status === "preheating" ? "skip_preheat" : "adjust_oven_program";
-  const program = ui.device.programs.find((item) => item.key === ui.value("sensor", "program"));
-  if (!program || !ui.device.controls[action]?.states?.includes(status)) return null;
-  const numbers = program.zones.map((zone) => `oven_setting_${zone}`);
-  if (!program.duration_options) numbers.push("oven_setting_duration");
-  const fields = numbers.map((key) => nativeSetting(ui, "number", key));
-  if (program.duration_options) fields.push(nativeSetting(ui, "select", "oven_duration_minutes"));
-  if (!fields.some(Boolean)) return null;
-  return [group(fields), actions([entityButton(ui, action)])];
+function activeDraft(ui, key, context) {
+  if (ui.drafts[key]?.context !== context) ui.drafts[key] = { context };
+  return ui.drafts[key];
 }
 
-function ovenI9Active(ui, status, standalone) {
-  const source = ui.value("sensor", "program_source");
-  const program = ui.device.programs.find((item) => item.key === ui.value("sensor", "program"));
-  const skip = !standalone && ["manual", "recipe", "multi_stage"].includes(source)
-    && entityReady(ui, "button", "skip_preheat") ? actions([entityButton(ui, "skip_preheat")]) : null;
-  const action = status === "finished" ? "extend_oven_program" : "adjust_oven_program";
-  if (!program || standalone || !ui.device.controls[action]?.states?.includes(status)
+function ovenActive(ui, status, standalone, i7) {
+  const { context, mode, source, setpoints } = ui.statusAttributes.active_program ?? {};
+  if (!context || standalone) {
+    delete ui.drafts.ovenActive;
+    return null;
+  }
+  const program = ui.device.programs.find((item) => item.key === mode);
+  const skip = !i7 && ["manual", "recipe", "multi_stage"].includes(source)
+    && ui.device.controls.skip_preheat?.states?.includes(status) ? actions([button(ui,
+      ["Skip preheat", "跳过预热"], () => ui.action("skip_preheat", { expected_program_context: context }),
+      ui.available("skip_preheat"))]) : null;
+  const skipping = i7 && status === "preheating";
+  const extending = !i7 && status === "finished";
+  const action = skipping ? "skip_preheat" : extending ? "extend_oven_program" : "adjust_oven_program";
+  if (!program || !ui.device.controls[action]?.states?.includes(status)
       || (action === "adjust_oven_program" && status !== "preheating" && source === "preset")) {
+    delete ui.drafts.ovenActive;
     return skip ? [skip] : null;
   }
-  const extending = action === "extend_oven_program";
-  const fingerprint = [
-    status, source, program.key, ui.value("sensor", "program_duration"),
-    ...program.zones.map((zone) => ui.value("sensor", zone)),
-  ].join("|");
-  if (ui.drafts.ovenI9Active?.fingerprint !== fingerprint) {
-    ui.drafts.ovenI9Active = { fingerprint };
-  }
-  const state = ui.drafts.ovenI9Active;
+  const state = activeDraft(ui, "ovenActive", context);
   const limits = extending ? { minimum: 1, maximum: 10 }
     : { minimum: program.min_duration, maximum: program.max_duration };
+  const label = skipping ? ["Skip preheat", "跳过预热"]
+    : extending ? ["Extend baking", "追加烘烤"] : ["Apply baking settings", "应用烘烤参数"];
   return [skip, form(ui, [
-    ...zoneFields(ui, program, state, false),
-    durationField(ui, state, extending ? null : program.duration_options, limits),
-  ], extending ? ["Extend baking", "追加烘烤"] : ["Apply baking settings", "应用烘烤参数"],
+    ...zoneFields(ui, program, state, i7, setpoints),
+    durationField(ui, state, extending ? null : program.duration_options, limits,
+      skipping ? setpoints?.duration : undefined),
+  ], label,
   ui.available(action), (payload) =>
-    ui.action(action, inputNumbers(payload, [...program.zones, "duration"])))];
+    ui.action(action, { ...inputNumbers(payload, [...program.zones, "duration"]),
+      expected_program_context: context }))];
 }
 
-function preheat(ui) {
+function preheat(ui, context) {
   const state = draft(ui, "preheat");
   return form(ui, [field(ui.t(["Preheat temperature (°C)", "预热温度 (°C)"]),
     number("temperature", state.temperature, { minimum: 60, maximum: 230, step: 5 },
       (value) => setDraft(ui, state, "temperature", value), { required: true, disabled: ui.busy }),
   )], ["Start preheating", "开始预热"], ui.available("preheat_oven"),
-  (payload) => ui.action("preheat_oven", inputNumbers(payload, ["temperature"])));
+  (payload) => ui.action("preheat_oven", { ...inputNumbers(payload, ["temperature"]),
+    ...(context && { expected_program_context: context }) }));
 }
 
 function collection(ui, source, { title, action, parameter, key = "id", paginated = true }) {
@@ -293,7 +276,7 @@ function collection(ui, source, { title, action, parameter, key = "id", paginate
         if (!Array.isArray(result?.programs)) return;
         state.rows = result.programs;
         state.loadedPage = Number(page);
-        if (!state.rows.some((row) => String(row[key]) === state.selected)) {
+        if (!state.rows.some((row) => String(row.id) === state.selected)) {
           delete state.selected;
         }
         ui.requestRender();
@@ -305,12 +288,14 @@ function collection(ui, source, { title, action, parameter, key = "id", paginate
       controls.push(element("ul", {}, rows.map((row) =>
         element("li", {}, row.name || String(row.id)))));
     } else {
-      const choice = rows.find((row) => String(row[key]) === state.selected);
+      const choice = rows.find((row) => String(row.id) === state.selected);
       controls.push(group([field(ui.t(["Programme", "程序"]), choose(`${source}_selection`, [
-        ["", ui.t(["Select", "请选择"])], ...rows.map((row) => [row[key], row.name || String(row.id)]),
+        ["", ui.t(["Select", "请选择"])], ...rows.map((row) => [row.id, row.name || String(row.id)]),
       ], state.selected, (value) => setDraft(ui, state, "selected", value, true), { disabled: ui.busy }))]));
       controls.push(actions([button(ui, ["Start selection", "启动所选程序"], () =>
-        ui.action(action, { [parameter]: choice[key] }), !!choice && ui.available(action), true)]));
+        ui.action(action, { [parameter]: choice[key],
+          ...(key === "slot" && { expected_custom_id: choice.id }) }),
+        !!choice && ui.available(action), true)]));
     }
   } else if (rows) {
     controls.push(element("p", { className: "muted" }, ui.t(["No programmes on this page.", "本页没有程序。"])));
@@ -320,16 +305,18 @@ function collection(ui, source, { title, action, parameter, key = "id", paginate
 
 function ovenControls(ui) {
   const status = ui.value("sensor", "status");
-  const standalone = ui.value("binary_sensor", "standalone_preheat") === "on";
+  const active = ui.statusAttributes.active_program;
+  const standalone = active?.standalone === true;
   const i7 = ui.device.product_id === 5;
   const canStage = ui.device.controls.start_oven_program?.states?.includes(status)
     && (["sleeping", "standby"].includes(status)
       || (!i7 && standalone && ["preheating", "preheated"].includes(status)));
-  const live = i7 ? ovenI7Active(ui, status) : ovenI9Active(ui, status, standalone);
+  const context = standalone ? active.context : ui.statusAttributes.ready_context;
+  const live = ovenActive(ui, status, standalone, i7);
   return [
     live && card(ui, ["Current programme", "当前程序调整"], live),
-    canStage && card(ui, ["New programme", "新建程序"], [ovenManual(ui)]),
-    !i7 && (canStage || standalone) && card(ui, ["Standalone preheat", "单独预热"], [preheat(ui)], true),
+    canStage && card(ui, ["New programme", "新建程序"], [ovenManual(ui, context)]),
+    !i7 && (canStage || standalone) && card(ui, ["Standalone preheat", "单独预热"], [preheat(ui, context)], true),
     collection(ui, "recipes", {
       title: ["Cloud recipes", "云端食谱"], action: "start_recipe", parameter: "recipe_id",
     }),
@@ -396,16 +383,17 @@ function breadManual(ui) {
 
 function breadControls(ui) {
   const status = ui.value("sensor", "status");
-  const activeMenu = ui.value("sensor", "program_id");
-  const menu = ui.device.programs.find((item) => String(item.id) === activeMenu);
-  const canExtend = menu && Number(ui.value("sensor", "extensions_remaining")) > 0
+  const { context, menu: activeMenu, extensions_remaining: extensions } = ui.statusAttributes.active_program ?? {};
+  const menu = ui.device.programs.find((item) => item.id === activeMenu);
+  const canExtend = context && menu && extensions > 0
     && ui.device.controls.extend_baking?.states?.includes(status);
-  const state = draft(ui, `breadExtension_${activeMenu}`);
+  const state = activeDraft(ui, "breadExtension", context);
   return [
     canExtend && card(ui, ["Extend baking", "追加烘烤"], [form(ui, [
       durationField(ui, state, null, menu.extension_limits_minutes, menu.default_extension_minutes),
     ], ["Extend baking", "追加烘烤"], ui.available("extend_baking"), (payload) =>
-      ui.action("extend_baking", inputNumbers(payload, ["duration"])))]),
+      ui.action("extend_baking", { ...inputNumbers(payload, ["duration"]),
+        expected_program_context: context }))]),
     ui.device.controls.start_bread?.states?.includes(status)
       && card(ui, ["New programme", "新建程序"], [breadManual(ui)]),
     ui.device.controls.start_custom_bread && collection(ui, "saved", {
@@ -440,6 +428,16 @@ function coffeeTimer(ui, direction) {
   const cancelData = preheatSchedule ? { repeat: "off" } : { power: direction };
   const modes = preheatSchedule ? ["once", "daily"] : ["daily", "weekdays", "weekends", "custom"];
   const reported = ui.value("sensor", repeatKey);
+  const reportedTime = ui.value("sensor", timeKey);
+  const reportedMask = Number(ui.value("sensor", maskKey));
+  const enabled = preheatSchedule ? (reported == null ? null : modes.includes(reported))
+    : ui.value("switch", `${prefix}_enabled`);
+  const saved = modes.includes(reported) && reportedTime
+    && (reported !== "custom" || (Number.isInteger(reportedMask) && reportedMask >= 1 && reportedMask <= 127));
+  const status = enabled == null ? ["Timer status unavailable", "定时状态暂不可用"]
+    : enabled === true || enabled === "on" ? ["Timer enabled", "定时已启用"] : ["Timer disabled", "定时已停用"];
+  const summary = [ui.t(status), ...(saved ? [ui.option("sensor", repeatKey, reported), reportedTime] : [])];
+  const safetyKey = `${prefix}_cancel`;
   const repeat = state.repeat ?? (modes.includes(reported) ? reported : modes[0]);
   const custom = repeat === "custom";
   const fields = [
@@ -455,13 +453,14 @@ function coffeeTimer(ui, direction) {
       { required: true, disabled: ui.busy })));
   }
   return [
-    !preheatSchedule && timerSwitch(ui, `${prefix}_enabled`, modes.includes(reported)),
-    form(ui, fields, ["Save timer", "保存定时"], ui.available(action, { repeat }), (payload) => ui.action(action, {
+    element("p", { className: "muted" }, summary.join(" · ")),
+    form(ui, fields, ["Save and enable timer", "保存并启用定时"], ui.available(action, { repeat }), (payload) => ui.action(action, {
       ...(!preheatSchedule && { power: direction }), repeat, ...clockTime(payload, timeKey),
       ...(custom && { days_mask: Number(payload.get(maskKey)) }),
     })),
+    !preheatSchedule && timerSwitch(ui, `${prefix}_enabled`, saved),
     actions([button(ui, preheatSchedule ? ["Cancel timer", "取消定时"] : ["Clear timer", "清除定时"],
-      () => ui.action(cancel, cancelData), ui.available(cancel, cancelData))]),
+      () => ui.action(cancel, cancelData, false, safetyKey), ui.available(cancel, cancelData), false, safetyKey)]),
   ];
 }
 
@@ -478,10 +477,10 @@ function coffeeControls(ui) {
     [["Standby settings", "待机设置"], (key) => key === "sleep_minutes"],
   ];
   const ungrouped = settings.filter(([, key]) => !grouped.some(([, matches]) => matches(key)))
-    .map(([domain, key]) => nativeSetting(ui, domain, key, true));
+    .map(([domain, key]) => nativeSetting(ui, domain, key));
   const sections = grouped.map(([title, matches]) => {
     const fields = settings.filter(([, key]) => matches(key))
-      .map(([domain, key]) => nativeSetting(ui, domain, key, true));
+      .map(([domain, key]) => nativeSetting(ui, domain, key));
     return fields.some(Boolean) && card(ui, title, [group(fields)], true);
   });
   return [

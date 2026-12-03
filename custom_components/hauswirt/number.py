@@ -20,6 +20,11 @@ _TYPES = {
 }
 
 
+def coffee_number_units(product_id: int) -> dict[str, str]:
+    """Expose the native units for detecting converted number inputs."""
+    return {key: _TYPES[kind][1] for key, kind, _ in coffee_numbers(product_id)}
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: HauswirtConfigEntry,

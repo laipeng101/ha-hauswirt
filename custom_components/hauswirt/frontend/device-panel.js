@@ -28,6 +28,8 @@ const COPY = {
   live_view: ["Oven camera", "炉内直播"],
   on: ["On", "开启"],
   off: ["Off", "关闭"],
+  turn_on: ["Turn on {name}", "开启{name}"],
+  turn_off: ["Turn off {name}", "关闭{name}"],
   unavailable: ["Unavailable", "不可用"],
   sending: ["Sending…", "正在处理…"],
 };
@@ -125,7 +127,6 @@ class HauswirtDevicePanel extends HTMLElement {
   _loadError = null;
   _actionError = null;
   _operations = new Set();
-  _stopOperation = null;
   _renderQueued = false;
   _loadGeneration = 0;
   _root = this.attachShadow({ mode: "open" });
@@ -176,7 +177,6 @@ class HauswirtDevicePanel extends HTMLElement {
       this.drafts = {};
       this._loadError = this._actionError = null;
       this._operations.clear();
-      this._stopOperation = null;
     }
     if (previous?.connected === false && this.hass?.connected) {
       this.device = null;
@@ -237,6 +237,10 @@ class HauswirtDevicePanel extends HTMLElement {
     return !value || value === "unavailable" || value === "unknown" ? null : value;
   }
 
+  get statusAttributes() {
+    return this.state("sensor", "status")?.attributes ?? {};
+  }
+
   title(domain, key) {
     const label = this.hass.localize?.(`component.${DOMAIN}.entity.${domain}.${key}.name`);
     if (label) return label;
@@ -256,25 +260,32 @@ class HauswirtDevicePanel extends HTMLElement {
     const status = this.value("sensor", "status");
     if (!control || !this.hass?.connected || !status || status === "offline") return false;
     if (control.states && !control.states.includes(status)) return false;
+    if (this.device.kind === "oven" && ["start_recipe", "start_multi_program"].includes(action)
+        && this.statusAttributes.recipe_ready !== true) return false;
     if (!control.heating || (control.heating_unless
       && Object.entries(control.heating_unless).every(([key, value]) => data[key] === value))) return true;
     return this.value("select", "heating_protection") === "allow_heating"
       && this.value("binary_sensor", "fault") !== "on";
   }
 
-  call(domain, service, data = {}, target = {}) {
-    return this._request(() => this.hass.callService(domain, service, data, target, false));
+  pending(key) {
+    return [...this._operations].some((operation) => operation.safetyKey === key);
   }
 
-  async action(service, data = {}, returnResponse = false) {
+  call(domain, service, data = {}, target = {}, safetyKey = null) {
+    return this._request(() => this.hass.callService(domain, service, data, target, false), safetyKey);
+  }
+
+  async action(service, data = {}, returnResponse = false, safetyKey = null) {
     const entityId = this.entityId("sensor", "status");
     const result = await this._request(() => this.hass.callService(
-      DOMAIN, service, data, { entity_id: entityId }, false, returnResponse));
+      DOMAIN, service, data, { entity_id: entityId }, false, returnResponse), safetyKey);
     return returnResponse ? result?.response?.[entityId] : result;
   }
 
-  async _request(run) {
-    const operation = {};
+  async _request(run, safetyKey) {
+    if (safetyKey && this.pending(safetyKey)) return;
+    const operation = { safetyKey };
     const device = this.device;
     this._operations.add(operation);
     this._actionError = null;
@@ -283,11 +294,31 @@ class HauswirtDevicePanel extends HTMLElement {
       if (!this.hass?.connected || !device) throw new Error(this.t("load_failed"));
       return await run();
     } catch (error) {
-      if (device === this.device) this._actionError = error;
+      if (device === this.device) {
+        const notice = { message: error.message || this.t("operation_failed") };
+        this._actionError = notice;
+        if (error.translation_domain && error.translation_key) {
+          void this._localizeError(error, notice);
+        }
+      }
       throw error;
     } finally {
       this._operations.delete(operation);
       this.requestRender();
+    }
+  }
+
+  async _localizeError(error, notice) {
+    try {
+      const localize = await this.hass.loadBackendTranslation("exceptions", error.translation_domain);
+      const message = localize(`component.${error.translation_domain}.exceptions.${error.translation_key}.message`,
+        error.translation_placeholders);
+      if (message && this._actionError === notice) {
+        notice.message = message;
+        this.requestRender();
+      }
+    } catch {
+      // Keep the message returned by the service if translations are unavailable.
     }
   }
 
@@ -313,7 +344,9 @@ class HauswirtDevicePanel extends HTMLElement {
       get hass() { return panel.hass; },
       get busy() { return panel.busy; },
       get language() { return panel.language; },
+      get statusAttributes() { return panel.statusAttributes; },
       t: this.t.bind(this),
+      pending: this.pending.bind(this),
       state: this.state.bind(this),
       value: this.value.bind(this),
       title: this.title.bind(this),
@@ -379,10 +412,11 @@ class HauswirtDevicePanel extends HTMLElement {
       const id = this.entityId("button", key);
       const pressable = this.state("button", key);
       if (!id || !pressable || pressable.state === "unavailable" || !this.hass.connected) continue;
+      const safetyKey = key === "stop" ? key : null;
       buttons.push(element("button", {
         name: key, type: "button", className: key === "stop" ? "danger" : "secondary",
-        disabled: Boolean(this._stopOperation) || (this.busy && key !== "stop"),
-        onclick: () => void this._press(id, key),
+        disabled: safetyKey ? this.pending(safetyKey) : this.busy,
+        onclick: () => void this.call("button", "press", {}, { entity_id: id }, safetyKey).catch(() => {}),
       }, this.title("button", key)));
     }
     for (const [key, { on, off }] of Object.entries(this.device.switches ?? {})) {
@@ -390,13 +424,30 @@ class HauswirtDevicePanel extends HTMLElement {
       if (key === "power_on_schedule_enabled" || key === "power_off_schedule_enabled") continue;
       const id = this.entityId("switch", key);
       const state = this.value("switch", key);
-      if (!id || !state) continue;
+      if (!id) continue;
       const isOn = state === "on";
+      const name = this.title("switch", key);
+      const toggle = (targetOn, safetyKey = null) => void this.call("switch",
+        targetOn ? "turn_on" : "turn_off", {}, { entity_id: id }, safetyKey).catch(() => {});
+      if (this.device.controls[on]?.heating && !this.device.controls[off]?.heating) {
+        // An accepted start may still be awaiting switch readback. Keep the
+        // independent off command available whenever the device can accept it.
+        if (state === "off") buttons.push(element("button", {
+          name: `${key}_on`, type: "button", disabled: this.busy || !this.available(on),
+          onclick: () => toggle(true),
+        }, this.t("turn_on", { name })));
+        buttons.push(element("button", {
+          name: `${key}_off`, type: "button", disabled: this.pending(off) || !this.available(off),
+          onclick: () => toggle(false, off),
+        }, this.t("turn_off", { name })));
+        continue;
+      }
+      if (!state) continue;
       buttons.push(element("button", {
         name: key, type: "button", className: "secondary",
         "aria-pressed": String(isOn), disabled: this.busy || !this.available(isOn ? off : on),
-        onclick: () => void this.call("switch", isOn ? "turn_off" : "turn_on", {}, { entity_id: id }).catch(() => {}),
-      }, `${this.title("switch", key)} · ${this.t(isOn ? "on" : "off")}`));
+        onclick: () => toggle(!isOn),
+      }, `${name} · ${this.t(isOn ? "on" : "off")}`));
     }
     if (this.value("camera", "oven_camera")) {
       buttons.push(element("button", {
@@ -406,19 +457,6 @@ class HauswirtDevicePanel extends HTMLElement {
     }
     return buttons.length ? element("section", { className: "card" },
       element("h2", {}, this.t("actions")), element("div", { className: "actions" }, buttons)) : null;
-  }
-
-  async _press(id, key) {
-    const operation = {};
-    if (key === "stop") this._stopOperation = operation;
-    try {
-      await this.call("button", "press", {}, { entity_id: id });
-    } catch {
-      // The shared request handler displays the error.
-    } finally {
-      if (this._stopOperation === operation) this._stopOperation = null;
-      this.requestRender();
-    }
   }
 
   _settings() {

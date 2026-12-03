@@ -17,7 +17,9 @@ from .coffee import supports_coffee_statistics
 from .coordinator import HauswirtConfigEntry, HauswirtCoordinator
 from .device import Device, JsonObject, SensorSpec
 from .entity import HauswirtEntity
-from .profiles import PROFILES
+from .i7 import active_settings
+from .oven import OVEN_READY, oven_recipe_ready
+from .profiles import PROFILES, program_context
 
 _UNITS = {
     "temperature": (SensorDeviceClass.TEMPERATURE, UnitOfTemperature.CELSIUS),
@@ -53,6 +55,9 @@ class StatusSensor(HauswirtEntity, SensorEntity):
     """The appliance's operating state and target for integration actions."""
 
     _attr_device_class = SensorDeviceClass.ENUM
+    _unrecorded_attributes = frozenset(
+        {"active_program", "ready_context", "recipe_ready"}
+    )
 
     def __init__(self, coordinator: HauswirtCoordinator, device: Device) -> None:
         super().__init__(coordinator, device, "status")
@@ -72,6 +77,35 @@ class StatusSensor(HauswirtEntity, SensorEntity):
     def native_value(self) -> str | None:
         """Return the state reported by the appliance."""
         return reading.status if (reading := self.reading) else None
+
+    @property
+    def extra_state_attributes(self) -> JsonObject | None:
+        """Publish the preconditions for controls on the device panel."""
+        reading = self.reading
+        attrs: JsonObject = {}
+        if self.device.product_id in (5, 6):
+            attrs["recipe_ready"] = oven_recipe_ready(reading)
+        if reading is not None and (context := program_context(self.device, reading)):
+            if self.device.product_id == 6 and reading.status in OVEN_READY:
+                return {**attrs, "ready_context": context}
+            active: JsonObject = {"context": context}
+            if self.device.product_id in (5, 6):
+                active.update(
+                    mode=reading.values.get("program"),
+                    source=reading.values.get("program_source"),
+                    standalone=reading.values.get("standalone_preheat"),
+                )
+                if self.device.product_id == 5 and (
+                    settings := active_settings(reading)
+                ):
+                    active["setpoints"] = settings.values
+            else:
+                active.update(
+                    menu=reading.values.get("program_id"),
+                    extensions_remaining=reading.values.get("extensions_remaining"),
+                )
+            attrs["active_program"] = active
+        return attrs or None
 
     async def async_list_programs(self, source: str, page: int) -> JsonObject:
         """Return App recipe or saved program IDs for this device."""

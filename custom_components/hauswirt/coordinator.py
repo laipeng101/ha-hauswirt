@@ -74,7 +74,7 @@ from .i9 import (
     skip_preheat_recipe_id,
 )
 from .i9 import PROGRAMS as I9_PROGRAMS
-from .profiles import PROFILES
+from .profiles import PROFILES, program_context
 
 _LOGGER = logging.getLogger(__name__)
 # Read promptly around the expected device report, then back off. Passive
@@ -540,7 +540,12 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
         )
 
     def _validate_control(
-        self, device: Device, control: Control, reading: Reading, data: JsonObject
+        self,
+        device: Device,
+        control: Control,
+        reading: Reading,
+        data: JsonObject,
+        expected_program_context: str | None,
     ) -> None:
         if not self._entry_loaded:
             raise ControlError("entry_unavailable")
@@ -550,6 +555,11 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             if reading.faults:
                 raise ControlError("active_fault")
         if not self.control_available(device, control, reading, data):
+            raise ControlError("invalid_state")
+        if (
+            expected_program_context is not None
+            and expected_program_context != program_context(device, reading)
+        ):
             raise ControlError("invalid_state")
         if requires_heating and device.id in self._pending:
             raise ControlError("transition_pending")
@@ -561,7 +571,12 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             )
 
     async def async_execute(
-        self, device: Device, action: str, data: JsonObject
+        self,
+        device: Device,
+        action: str,
+        data: JsonObject,
+        *,
+        expected_program_context: str | None = None,
     ) -> None:
         """Refresh the control preconditions and dispatch one explicit command."""
         control = PROFILES[device.product_id].controls.get(action)
@@ -577,13 +592,17 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
                 if not self._entry_loaded:
                     raise ControlError("entry_unavailable")
                 reading = await self._async_read(device, publish=True)
-                self._validate_control(device, control, reading, data)
+                self._validate_control(
+                    device, control, reading, data, expected_program_context
+                )
                 inputs = await self._async_command_inputs(device, reading, action, data)
                 if inputs is not data:
                     # A cloud program lookup can take time. Recheck the
                     # device and ensure the adapter sees its latest state.
                     latest = await self._async_read(device, publish=True)
-                    self._validate_control(device, control, latest, data)
+                    self._validate_control(
+                        device, control, latest, data, expected_program_context
+                    )
                     if (
                         action == "skip_preheat"
                         and device.product_id == 6
@@ -789,12 +808,17 @@ class HauswirtCoordinator(DataUpdateCoordinator[dict[str, Reading | None]]):
             index = as_int(data.get("custom_slot"))
             if index is None or not 1 <= index <= 10:
                 raise ControlError("invalid_parameters")
+            expected_id = data.get("expected_custom_id")
             records = await self._async_bread_programs(device)
             for row in records:
                 if custom_bread_slot(row.get("code")) == index and (
                     custom_id := as_id(row.get("id"))
                 ):
+                    if expected_id is not None and custom_id != expected_id:
+                        raise ControlError("invalid_state")
                     return {**data, "custom_id": custom_id, "custom_program": row}
+            if expected_id is not None:
+                raise ControlError("invalid_state")
             raise ControlError("invalid_parameters")
 
         if action == "start_recipe":

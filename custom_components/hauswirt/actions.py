@@ -58,6 +58,9 @@ def _range(minimum: int, maximum: int) -> vol.All:
 
 _TEMPERATURES = {vol.Optional(zone): _range(28, 230) for zone in (TOP, BOTTOM, BACK)}
 _DURATION = _range(1, 900)
+_PROGRAM_CONTEXT = {
+    vol.Optional("expected_program_context"): vol.Match(r"[0-9a-f]{32}\Z")
+}
 _COFFEE_SETTINGS = {
     "coffee_temperature_level": (1, 4),
     "coffee_temperature": (80, 105),
@@ -85,11 +88,24 @@ _ACTIONS = {
         vol.Required("program"): vol.In(_PROGRAM_KEYS),
         vol.Optional("duration"): _DURATION,
         **_TEMPERATURES,
+        **_PROGRAM_CONTEXT,
     },
-    "adjust_oven_program": {vol.Required("duration"): _DURATION, **_TEMPERATURES},
-    "skip_preheat": {vol.Optional("duration"): _DURATION, **_TEMPERATURES},
-    "preheat_oven": {vol.Required("temperature"): _range(60, 230)},
-    "extend_oven_program": {vol.Required("duration"): _range(1, 10), **_TEMPERATURES},
+    "adjust_oven_program": {
+        vol.Required("duration"): _DURATION,
+        **_TEMPERATURES,
+        **_PROGRAM_CONTEXT,
+    },
+    "skip_preheat": {
+        vol.Optional("duration"): _DURATION,
+        **_TEMPERATURES,
+        **_PROGRAM_CONTEXT,
+    },
+    "preheat_oven": {vol.Required("temperature"): _range(60, 230), **_PROGRAM_CONTEXT},
+    "extend_oven_program": {
+        vol.Required("duration"): _range(1, 10),
+        **_TEMPERATURES,
+        **_PROGRAM_CONTEXT,
+    },
     "start_recipe": {vol.Required("recipe_id"): _identifier},
     "start_multi_program": {vol.Required("multi_bake_id"): _identifier},
     "start_bread": {
@@ -100,8 +116,11 @@ _ACTIONS = {
         vol.Optional("ingredients"): _range(0, 2),
         vol.Optional("gear_level"): _range(1, 4),
     },
-    "extend_baking": {vol.Required("duration"): _range(1, 120)},
-    "start_custom_bread": {vol.Required("custom_slot"): _range(1, 10)},
+    "extend_baking": {vol.Required("duration"): _range(1, 120), **_PROGRAM_CONTEXT},
+    "start_custom_bread": {
+        vol.Required("custom_slot"): _range(1, 10),
+        vol.Optional("expected_custom_id"): _identifier,
+    },
     "set_coffee_settings": {
         **{
             vol.Optional(key): _range(*bounds)
@@ -135,8 +154,12 @@ ACTION_FEATURES = {
 async def _async_execute(
     entity: StatusSensor, call: ServiceCall, *, action: str
 ) -> None:
+    data = remove_entity_service_fields(call)
     await entity.coordinator.async_execute(
-        entity.device, action, remove_entity_service_fields(call)
+        entity.device,
+        action,
+        data,
+        expected_program_context=data.pop("expected_program_context", None),
     )
 
 

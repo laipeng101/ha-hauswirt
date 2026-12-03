@@ -18,6 +18,7 @@ from .device import Device, JsonObject
 from .entity import device_info
 from .i7 import PROGRAMS as I7_PROGRAMS
 from .i9 import PROGRAMS as I9_PROGRAMS
+from .number import coffee_number_units
 from .oven import Program
 from .profiles import PROFILES
 
@@ -178,6 +179,9 @@ def _send_device(
                 spec.key: {"on": spec.on, "off": spec.off} for spec in profile.switches
             },
             "programs": programs,
+            "number_units": coffee_number_units(device.product_id)
+            if kind == "coffee"
+            else {},
             "max_page": MAX_PROGRAM_PAGE,
         },
     )
