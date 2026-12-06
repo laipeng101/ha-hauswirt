@@ -3238,10 +3238,11 @@ async def test_hls_viewer_passes_the_signed_url_to_the_decoder_and_redacts_logs(
     decoder_called = asyncio.Event()
     sources = []
 
-    def decode(source, _options, _settings, _state, _converter, quit_event):
+    def decode(source, _options, _settings, _state, _converter, interrupt):
         sources.append(source)
-        quit_event.set()
         hass.loop.call_soon_threadsafe(decoder_called.set)
+        # Let unloading stop the worker through Core's stream lifecycle.
+        interrupt.wait(timeout=5)
         raise StreamWorkerError(f"Fixture open error ({redact_credentials(source)})")
 
     monkeypatch.setattr("homeassistant.components.stream.worker.stream_worker", decode)

@@ -93,14 +93,32 @@ C9 和 C6 Pro 的参数写入受设备的「加热保护」控制。C6 Pro 的�
 
 ## 开发与验证
 
+测试覆盖 HA Core 2025.12.0（Python 3.13）和 2026.12.0（Python 3.14.2 或更高的 3.14 补丁版本）。CI 使用 Linux。HA Core 2026.12.0 的直播依赖固定使用 NumPy 2.3.2，该版本没有适用于 Python 3.15 的 wheel。
+
+在仓库根目录运行以下命令，可以用 Docker 里的 Python 3.14 检查 HA Core 2026.12.0。容器只读挂载项目，测试环境随容器移除，宿主机只需安装 Docker。
+
+```sh
+docker run --rm \
+  --mount "type=bind,source=$PWD,target=/workspace,readonly" \
+  --workdir /workspace \
+  --env UV_PROJECT_ENVIRONMENT=/tmp/hauswirt-venv \
+  --env PYTHONDONTWRITEBYTECODE=1 \
+  ghcr.io/astral-sh/uv:0.13.13-python3.14-trixie-slim sh -ec '
+    uv sync --locked --group test
+    uv run --no-sync ruff check --no-cache .
+    uv run --no-sync ruff format --check --no-cache .
+    uv run --no-sync pytest -p no:cacheprovider
+  '
+```
+
+已有兼容 Python 和 uv 的开发环境也可以在本机运行以下命令。Python 3.13 的部分上游依赖在 macOS 上需要从源码编译。
+
 ```sh
 uv sync --locked --group test
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
 uv run --no-sync pytest
 ```
-
-测试依赖按 Python 版本选择 HA Core 2025.12.0（Python 3.13）和 2026.11.3（Python 3.14.2 或更高的补丁版本）。CI 使用 Linux，Python 3.13 的部分上游依赖在 macOS 上需要从源码编译。
 
 App 使用 HTTPS 状态快照和 MQTT 推送。本集成通过账号的 HTTPS 接口，默认每 30 秒刷新所有设备。云端受理指令或未能确认是否受理时，集成会立即在后台回读目标设备，按需在最多 6 秒内补读。实体状态以设备快照为准。直接在 App 或面板触发的变化由常规轮询发现，短于轮询间隔的状态可能漏读。
 

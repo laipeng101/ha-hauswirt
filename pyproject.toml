@@ -6,7 +6,7 @@ requires-python = ">=3.13.2,<3.15"
 [dependency-groups]
 test = [
     "homeassistant==2025.12.0; python_version < '3.14'",
-    "homeassistant==2026.11.3; python_version >= '3.14'",
+    "homeassistant==2026.12.0; python_version >= '3.14'",
     # Core 2025.12 pins aiodns 3.5, which still uses the pycares 4 result types.
     "pycares<5; python_version < '3.14'",
     # Load the actual camera platform. PyAV 19.0.0 was yanked upstream.
