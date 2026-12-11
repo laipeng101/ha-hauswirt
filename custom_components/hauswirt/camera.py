@@ -12,8 +12,6 @@ from homeassistant.components.camera import (
 )
 from homeassistant.components.camera.const import CAMERA_STREAM_SOURCE_TIMEOUT
 from homeassistant.components.stream import Stream, create_stream
-from homeassistant.components.stream.const import ATTR_STREAMS
-from homeassistant.components.stream.const import DOMAIN as STREAM_DOMAIN
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -131,15 +129,7 @@ class OvenCamera(HauswirtEntity, Camera):
             stream.dynamic_stream_settings, preload_stream=False
         )
         stream.set_update_callback(lambda: None)
-        self._retiring = self.hass.async_create_task(self._async_dispose_stream(stream))
-
-    async def _async_dispose_stream(self, stream: Stream) -> None:
-        await stream.stop()
-        # Core registers every stream for HLS lookup but exposes no removal API.
-        streams = self.hass.data[STREAM_DOMAIN][ATTR_STREAMS]
-        if stream in streams:
-            streams.remove(stream)
-        stream.source = ""
+        self._retiring = self.hass.async_create_task(stream.stop())
 
     @callback
     def _handle_coordinator_update(self) -> None:

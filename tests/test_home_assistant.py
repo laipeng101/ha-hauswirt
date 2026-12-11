@@ -3019,7 +3019,6 @@ async def test_oven_video_is_requested_only_on_demand_while_baking(
     hass, cloud, monkeypatch, oven_camera, resolution_code
 ):
     from homeassistant.components.camera import async_register_webrtc_provider
-    from homeassistant.components.stream.const import ATTR_STREAMS
 
     entry, camera, raw = oven_camera
     camera_id = camera.entity_id
@@ -3043,6 +3042,8 @@ async def test_oven_video_is_requested_only_on_demand_while_baking(
     )
     stream = await camera.async_create_stream()
     assert stream is not None and stream.source == VIDEO_SOURCE
+    stream.add_provider("hls")
+    assert stream.endpoint_url("hls").startswith("/api/hls/")
     assert len(_requests(cloud, "GET", "/device/i9/live")) == 1
 
     preferences = stream.dynamic_stream_settings
@@ -3054,13 +3055,16 @@ async def test_oven_video_is_requested_only_on_demand_while_baking(
     await hass.async_block_till_done()
     assert hass.states.get(camera_id).state == "unavailable"
     assert camera.stream is None and preferences.preload_stream is True
-    assert stream not in hass.data["stream"][ATTR_STREAMS] and stream.source == ""
+    assert stream.source == VIDEO_SOURCE
+    assert stream.access_token is None
+    assert not stream.outputs()
     stop_worker.assert_awaited_once()
 
 
-async def test_i9_saving_resolution_retires_the_open_stream(hass, cloud, oven_camera):
+async def test_i9_saving_resolution_retires_the_open_stream(
+    hass, cloud, monkeypatch, oven_camera
+):
     from homeassistant.components.camera import get_camera_from_entity_id
-    from homeassistant.components.stream.const import ATTR_STREAMS
 
     entry, camera, raw = oven_camera
     raw.update(_oven_state(6))
@@ -3068,6 +3072,8 @@ async def test_i9_saving_resolution_retires_the_open_stream(hass, cloud, oven_ca
     cloud.get(LIVE_URL, payload=response({"liveUrl": VIDEO_SOURCE}))
     opened = await camera.async_create_stream()
     assert opened is not None
+    stop = AsyncMock(wraps=opened.stop)
+    monkeypatch.setattr(opened, "stop", stop)
 
     options = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
@@ -3075,7 +3081,8 @@ async def test_i9_saving_resolution_retires_the_open_stream(hass, cloud, oven_ca
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert opened not in hass.data["stream"][ATTR_STREAMS] and opened.source == ""
+    stop.assert_awaited_once()
+    assert camera.stream is None
     assert len(_requests(cloud, "GET", "/device/i9/live")) == 1
 
     cloud.get(
@@ -3084,7 +3091,8 @@ async def test_i9_saving_resolution_retires_the_open_stream(hass, cloud, oven_ca
     )
     current = get_camera_from_entity_id(hass, camera.entity_id)
     assert current is not camera
-    assert await current.async_create_stream() is not None
+    new_stream = await current.async_create_stream()
+    assert new_stream is not None and new_stream is not opened
     assert len(_requests(cloud, "GET", "/device/i9/live")) == 2
 
 
@@ -3160,8 +3168,6 @@ async def test_camera_rechecks_the_bake_within_a_bounded_source_timeout(
 async def test_unloading_oven_waits_for_an_already_detached_stream(
     hass, cloud, monkeypatch, oven_camera
 ):
-    from homeassistant.components.stream.const import ATTR_STREAMS
-
     entry, camera, raw = oven_camera
     raw.update(_oven_state(6))
     await entry.runtime_data.async_refresh()
@@ -3198,7 +3204,7 @@ async def test_unloading_oven_waits_for_an_already_detached_stream(
         finally:
             resume.set()
         assert await unload
-    assert stream not in hass.data["stream"][ATTR_STREAMS] and stream.source == ""
+    assert stream.source == VIDEO_SOURCE
 
 
 async def test_disabling_camera_with_a_queued_request_never_opens_the_vendor_stream(
