@@ -345,15 +345,13 @@ def _property_request(device: Device, reading: Reading, changes: JsonObject) -> 
             for suffix in _C6_TIMER_FIELDS
         )
         scene = fields.get("sence")
-        commands.update(
-            coffeeSwitch=3, steamState=3, scene=scene if isinstance(scene, str) else ""
-        )
+        if not isinstance(scene, str):
+            raise ControlError("invalid_state")
+        commands.update(coffeeSwitch=3, steamState=3, scene=scene)
 
     for field in (*sorted(required), *extras):
         raw_value = changes[field] if field in changes else fields.get(field)
         value = _property_value(model, field, raw_value)
-        if model == _C5 and field == "preSoakingWaitingTime" and value is None:
-            value = 0
         if value is None or value < 0:
             if field in required:
                 raise ControlError("invalid_state")
@@ -363,14 +361,16 @@ def _property_request(device: Device, reading: Reading, changes: JsonObject) -> 
 
     if model == _C9:
         repeat = _choice(_PREHEAT, commands.get("appointmentType"))
-        if repeat is None or (
-            repeat != "off"
-            and _time(
-                commands.get("appointmentTimeHour"), commands.get("appointmentTimeMin")
-            )
-            is None
-        ):
+        if repeat is None:
             raise ControlError("invalid_state")
+        schedule_time = _time(
+            commands.get("appointmentTimeHour"), commands.get("appointmentTimeMin")
+        )
+        if schedule_time is None:
+            if repeat != "off":
+                raise ControlError("invalid_state")
+            commands.pop("appointmentTimeHour", None)
+            commands.pop("appointmentTimeMin", None)
     if model == _C6_PRO:
         if commands["priorityMode"] not in _PRIORITY.values() or commands[
             "powerState"
@@ -432,9 +432,7 @@ def _set_preheat(device: Device, reading: Reading, params: JsonObject) -> Reques
     ):
         raise ControlError("invalid_parameters")
     changes = {"appointmentType": _PREHEAT[repeat]}
-    if repeat == "off" and "hour" not in params and "minute" not in params:
-        changes.update(appointmentTimeHour=8, appointmentTimeMin=30)
-    else:
+    if repeat != "off" or "hour" in params or "minute" in params:
         if hour not in _HOURS or minute not in _MINUTES:
             raise ControlError("invalid_parameters")
         changes.update(appointmentTimeHour=hour, appointmentTimeMin=minute)

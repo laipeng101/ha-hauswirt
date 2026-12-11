@@ -26,6 +26,7 @@ def c5_data():
         "amountDoubleAme": 60,
         "amountDoubleAmeWater": 240,
         "preSoakingTime": 0,
+        "preSoakingWaitingTime": 3,
         "amountWater": 200,
         "milkTemp": 65,
         "steamState": 1,
@@ -121,7 +122,7 @@ def test_c5_status_and_settings_payload(c5_data):
         "amountDoubleAme": 60,
         "amountDoubleAmeWater": 240,
         "preSoakingTime": 0,
-        "preSoakingWaitingTime": 0,
+        "preSoakingWaitingTime": 3,
         "amountWater": 200,
         "milkTemp": 65,
     }
@@ -153,8 +154,9 @@ def test_model_settings_validate_range_and_capabilities(
         )
 
 
-def test_c5_missing_full_write_field_requires_snapshot(c5_data):
-    c5_data.pop("grindTimeDouble")
+@pytest.mark.parametrize("field", ["grindTimeDouble", "preSoakingWaitingTime"])
+def test_c5_missing_full_write_field_requires_snapshot(c5_data, field):
+    c5_data.pop(field)
     with pytest.raises(ControlError, match="invalid_state"):
         _command(9, "set_coffee_settings", c5_data, milk_target_temperature=67)
 
@@ -197,12 +199,34 @@ def test_c9_schedule_uses_app_neutral_steam_flag(c9_data):
     assert command.body["appointmentType"] == 1
     assert command.body["appointmentTimeHour"] == 7
     assert command.body["appointmentTimeMin"] == 5
-    cancel = _command(11, "set_coffee_preheat", c9_data, repeat="off")
-    assert cancel.body["appointmentType"] == 0
-    assert cancel.body["appointmentTimeHour"] == 8
-    assert cancel.body["appointmentTimeMin"] == 30
     with pytest.raises(ControlError, match="invalid_parameters"):
         _command(11, "set_coffee_preheat", c9_data, repeat="daily", hour=7)
+
+
+def test_c9_cancelling_preheat_keeps_the_reported_time(c9_data):
+    c9_data.update(appointmentTimeHour=6, appointmentTimeMin=45)
+    cancel = _command(11, "set_coffee_preheat", c9_data, repeat="off")
+    assert cancel.body["appointmentType"] == 0
+    assert cancel.body["appointmentTimeHour"] == 6
+    assert cancel.body["appointmentTimeMin"] == 45
+
+
+@pytest.mark.parametrize("hour, minute", [(None, 45), (6, None), (24, 45), (6, 60)])
+def test_c9_cancelling_preheat_omits_incomplete_or_invalid_time(c9_data, hour, minute):
+    c9_data.update(appointmentTimeHour=hour, appointmentTimeMin=minute)
+    cancel = _command(11, "set_coffee_preheat", c9_data, repeat="off")
+    assert cancel.body["appointmentType"] == 0
+    assert "appointmentTimeHour" not in cancel.body
+    assert "appointmentTimeMin" not in cancel.body
+
+
+def test_c9_cancelling_preheat_accepts_an_explicit_time(c9_data):
+    cancel = _command(
+        11, "set_coffee_preheat", c9_data, repeat="off", hour=9, minute=15
+    )
+    assert cancel.body["appointmentType"] == 0
+    assert cancel.body["appointmentTimeHour"] == 9
+    assert cancel.body["appointmentTimeMin"] == 15
 
 
 @pytest.mark.parametrize("model", (9, 11))
@@ -304,6 +328,12 @@ def test_c6_snapshot_prefers_nested_params_and_keeps_reported_temperature(c6_dat
     assert profile.controls["coffee_power_on"].heating
     assert profile.controls["coffee_power_on"].transition_key == "coffee_power"
     assert profile.controls["coffee_power_off"].states == {"standby"}
+
+
+def test_c6_requires_reported_scene_to_write_settings(c6_data):
+    del c6_data["sence"]
+    with pytest.raises(ControlError, match="invalid_state"):
+        _command(85, "set_coffee_settings", c6_data, coffee_temperature=90)
 
 
 @pytest.mark.parametrize(

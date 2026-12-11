@@ -2046,6 +2046,7 @@ async def test_c5_settings_preserve_an_unconfirmed_edit(hass, cloud):
         "amountDoubleAme": 60,
         "amountDoubleAmeWater": 240,
         "preSoakingTime": 2,
+        "preSoakingWaitingTime": 3,
         "amountWater": 200,
         "milkTemp": 65,
     }
@@ -2077,6 +2078,8 @@ async def test_c5_settings_preserve_an_unconfirmed_edit(hass, cloud):
         for request in _requests(cloud, "POST", "/coffee/coffee/property")
     ]
     assert set_temperature["coffeeTemp"] == set_grind["coffeeTemp"] == 3
+    assert set_temperature["preSoakingWaitingTime"] == 3
+    assert set_grind["preSoakingWaitingTime"] == 3
     assert set_grind["grindTimeSingle"] == 12
     assert hass.states.get(temperature).state == "4"
 
@@ -2304,7 +2307,7 @@ async def test_c9_can_cancel_but_cannot_enable_a_schedule_without_opt_in(
     hass, cloud, coffee_c9, cancel_accepted
 ):
     _, raw = coffee_c9
-    raw["steamState"] = 3
+    raw.update(steamState=3, appointmentTimeHour=6, appointmentTimeMin=45)
     url = f"{BASE_URL}/coffee/coffee/property"
     if not cancel_accepted:
         cloud.post(url, exception=TimeoutError)
@@ -2341,6 +2344,10 @@ async def test_c9_can_cancel_but_cannot_enable_a_schedule_without_opt_in(
         (0, 3),
         (0, 1),
     ]
+    assert [(p["appointmentTimeHour"], p["appointmentTimeMin"]) for p in commands] == [
+        (6, 45),
+        (6, 45),
+    ]
 
 
 @pytest.fixture
@@ -2348,6 +2355,7 @@ async def coffee_c6(hass, cloud):
     raw = {
         "workState": 9,
         "sleepTime": 4,
+        "sence": "家用",
         "param": [
             {"name": name, "value": value}
             for name, value in {
@@ -2406,6 +2414,22 @@ async def test_c6_uses_reported_choices_and_encodes_sleep_index(hass, cloud, cof
     await hass.services.async_call("switch", "turn_on", target=target, blocking=True)
     timer = _requests(cloud, "POST", "/coffee/coffee/property")[-1].kwargs["json"]
     assert timer["appointmentPowerOffSwitch"] == 1 and timer["sleepTime"] == 10
+
+
+async def test_c6_power_off_does_not_write_without_a_reported_scene(
+    hass, cloud, coffee_c6
+):
+    entry, raw = coffee_c6
+    del raw["sence"]
+    await entry.runtime_data.async_refresh()
+    power = _entity(hass, "switch", "coffee_coffee_power")
+
+    with pytest.raises(ServiceValidationError) as error:
+        await hass.services.async_call(
+            "switch", "turn_off", target={"entity_id": power}, blocking=True
+        )
+    assert error.value.translation_key == "invalid_state"
+    assert not _requests(cloud, "POST", "/coffee/coffee/property")
 
 
 async def test_c6_off_schedule_readback_survives_power_off(hass, cloud, coffee_c6):
