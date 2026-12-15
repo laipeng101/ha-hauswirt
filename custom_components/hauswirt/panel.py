@@ -55,10 +55,15 @@ def async_link_device_panels(coordinator: HauswirtCoordinator) -> None:
     if "frontend" not in hass.config.components:
         return
     registry = dr.async_get(hass)
+    entry_id = coordinator.config_entry.entry_id
     for device in coordinator.devices:
-        entry = registry.async_get_or_create(
-            config_entry_id=coordinator.config_entry.entry_id, **device_info(device)
-        )
+        info = device_info(device)
+        if isinstance(info, dict):  # Core before 2026.11 used a TypedDict.
+            entry = registry.async_get_or_create(config_entry_id=entry_id, **info)
+        else:
+            entry = registry.async_get_or_create_from_info(
+                config_entry_id=entry_id, device_info=info
+            )
         registry.async_update_device(
             entry.id, configuration_url=f"homeassistant://{PANEL_PATH}/{entry.id}"
         )
@@ -97,7 +102,13 @@ def websocket_device_panel(
         connection.send_error(request_id, "not_found", "Hauswirt device not available")
         return
 
-    for config_entry_id in sorted(entry.config_entries):
+    # Older registries allowed multiple config entries to share a device.
+    config_entry_ids = (
+        (entry.config_entry_id,)
+        if hasattr(entry, "config_entry_id")
+        else sorted(entry.config_entries)
+    )
+    for config_entry_id in config_entry_ids:
         config = hass.config_entries.async_get_entry(config_entry_id)
         if (
             config is None

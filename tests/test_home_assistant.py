@@ -219,7 +219,7 @@ def _observe_states(hass, entity_id):
         unsubscribe()
 
 
-async def test_discovers_all_app_models_through_sms(hass, cloud):
+async def test_discovers_all_app_models_through_sms(hass, cloud, caplog):
     hass.config.components.add("frontend")
     hass.http = SimpleNamespace(async_register_static_paths=AsyncMock())
     rows = [
@@ -330,6 +330,13 @@ async def test_discovers_all_app_models_through_sms(hass, cloud):
     websocket_device_panel(hass, connection, {"id": 2, "device_id": registered.id})
     connection.send_result.assert_not_called()
     assert connection.send_error.call_args.args[:2] == (2, "unauthorized")
+    assert not [
+        message
+        for logger, level, message in caplog.record_tuples
+        if logger == "homeassistant.helpers.frame"
+        and level >= logging.WARNING
+        and "custom_components/hauswirt/panel.py" in message
+    ]
 
 
 @pytest.fixture
@@ -1112,6 +1119,11 @@ async def test_removed_appliance_can_be_deleted_after_reloading_its_account(
     cloud.get(DEVICE_LIST, payload=response([]))
     assert await hass.config_entries.async_reload(entry.entry_id)
     assert await component.async_remove_config_entry_device(hass, entry, device)
+
+    connection = Mock()
+    websocket_device_panel(hass, connection, {"id": 1, "device_id": device.id})
+    connection.send_result.assert_not_called()
+    assert connection.send_error.call_args.args[:2] == (1, "not_found")
 
 
 async def test_i7_lamp_and_stop_are_explicit_and_ungated(hass, cloud, oven):
